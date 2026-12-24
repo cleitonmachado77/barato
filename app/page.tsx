@@ -6,6 +6,7 @@ import { Header } from "@/components/Header";
 import { Icon } from "@/components/Icon";
 import { NewOffers, offerToListing } from "@/components/NewOffers";
 import { PartFigure } from "@/components/PartFigure";
+import { SiteFooter } from "@/components/SiteFooter";
 import { SourceBadge } from "@/components/SourceBadge";
 import { CITIES, fold, matchCities, resolveCity, toPlace } from "@/lib/cities";
 import { PARTS } from "@/lib/parts";
@@ -643,7 +644,7 @@ export default function HomePage() {
                             </div>
                             <div className="listing-actions">
                               <button className="btn btn-blue btn-sm" onClick={() => choose(listing)}>
-                                {confirmId === listing.id ? "Escolher mesmo assim" : "Escolher"}
+                                {confirmId === listing.id ? "Confirmar" : "Escolher"}
                               </button>
                               <a className="btn btn-sm" href={listing.url} target="_blank" rel="noreferrer">
                                 Ver anúncio
@@ -708,9 +709,7 @@ export default function HomePage() {
           </div>
         )}
       </div>
-      <footer className="footer">
-        <div className="wrap muted">BARATOHOJE // ANÚNCIOS DE TERCEIROS. CONFIRA A PROCEDÊNCIA. LINKS DE LOJA NOVA PODEM GERAR COMISSÃO, SEM CUSTO EXTRA. FOTOS DAS PEÇAS: WIKIMEDIA COMMONS. <a href="/privacidade">PRIVACIDADE</a></div>
-      </footer>
+      <SiteFooter />
     </div>
     </AdRails>
   );

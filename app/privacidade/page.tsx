@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Header } from "@/components/Header";
+import { SiteFooter } from "@/components/SiteFooter";
 
 export const metadata: Metadata = {
   title: "Privacidade",
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
     url: "/privacidade",
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
     title: "Privacidade | BaratoHoje",
     description: "Como o BaratoHoje usa cookies, Analytics e anúncios do Google AdSense.",
   },
@@ -66,9 +67,14 @@ export default function PrivacyPage() {
           você.
         </p>
         <p>
+          Para falar com o responsável pelo site, use a página de{" "}
+          <Link href="/contato">contato</Link>.
+        </p>
+        <p>
           <Link href="/">Voltar ao início</Link>
         </p>
       </main>
+      <SiteFooter />
     </div>
   );
 }

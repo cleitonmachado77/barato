@@ -15,8 +15,8 @@ export function AdRails({ children }: { children: React.ReactNode }) {
   }, []);
 
   const showLeft = width >= 1680;
-  const showRight = width >= 1280;
-  const showBanner = width > 0 && width < 1280;
+  const showRight = width >= 1180;
+  const showBanner = width > 0 && width < 1180;
 
   return (
     <div className="ad-page">

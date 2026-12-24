@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { GoogleAnalytics } from "@next/third-parties/google";
 import { Chakra_Petch, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
-import Script from "next/script";
 import { ADSENSE_CLIENT } from "@/lib/ads";
 import { HOME_DESCRIPTION, HOME_TITLE, SITE_NAME, SITE_URL } from "@/lib/site";
 import "./globals.css";
@@ -51,13 +50,11 @@ export const metadata: Metadata = {
     siteName: SITE_NAME,
     title: HOME_TITLE,
     description: HOME_DESCRIPTION,
-    images: [{ url: "/logo-baratohoje.png", alt: SITE_NAME }],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
     title: HOME_TITLE,
     description: HOME_DESCRIPTION,
-    images: ["/logo-baratohoje.png"],
   },
   robots: {
     index: true,
@@ -87,6 +84,14 @@ const jsonLd = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="pt-BR">
+      <head>
+        <meta name="google-adsense-account" content={ADSENSE_CLIENT} />
+        <script
+          async
+          src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT}`}
+          crossOrigin="anonymous"
+        />
+      </head>
       <body className={`${sans.variable} ${display.variable} ${mono.variable}`}>
         <script
           type="application/ld+json"
@@ -97,13 +102,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {children}
       </body>
       <GoogleAnalytics gaId={gaId} />
-      <Script
-        id="adsense"
-        async
-        src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT}`}
-        crossOrigin="anonymous"
-        strategy="afterInteractive"
-      />
     </html>
   );
 }

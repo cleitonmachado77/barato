@@ -30,14 +30,27 @@ export function AdSlot({ slot, format = "auto", className }: AdSlotProps) {
       try {
         (window.adsbygoogle = window.adsbygoogle || []).push({});
       } catch {
-        /* AdSense ainda não carregou ou o bloqueador impediu o script. */
+        pushed.current = false;
       }
     };
 
     tryPush();
     const observer = new ResizeObserver(tryPush);
     observer.observe(el);
-    return () => observer.disconnect();
+    const timer = window.setInterval(() => {
+      if (pushed.current) {
+        window.clearInterval(timer);
+        return;
+      }
+      tryPush();
+    }, 500);
+    const stop = window.setTimeout(() => window.clearInterval(timer), 8000);
+
+    return () => {
+      observer.disconnect();
+      window.clearInterval(timer);
+      window.clearTimeout(stop);
+    };
   }, []);
 
   return (

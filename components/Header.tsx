@@ -6,7 +6,7 @@ import { Logo } from "./Logo";
 
 export function Header() {
   const pathname = usePathname();
-  const partsActive = pathname === "/pecas";
+  const partsActive = pathname === "/pecas" || pathname.startsWith("/pecas/");
   const buildActive = pathname === "/";
 
   return (

@@ -8,3 +8,4 @@ export const HOME_DESCRIPTION =
 export const PECAS_TITLE = "Buscar peças de PC usadas e novas";
 export const PECAS_DESCRIPTION =
   "Busque processador, placa de vídeo e outras peças usadas na sua região. Veja também o preço nas lojas.";
+export const CONTACT_EMAIL = "cleitoncr767@gmail.com";
