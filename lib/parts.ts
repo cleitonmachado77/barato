@@ -22,7 +22,7 @@ export const PARTS: PartDef[] = [
     query: "processador ryzen",
     hints: ["Ryzen 5 5600", "i5 12400", "Ryzen 7 5700X", "processador intel"],
     match: /(processador|ryzen|core\s*i[3579]|intel\s*i[3579]|athlon|xeon)/i,
-    reject: /(notebook|note\b|placa.?m[aã]e|kit\s*(upgrade|ryzen)|pc\s*(gamer|rtx)|computador|setup\s*gamer|desktop|cooler|fonte|\+\s*(rx|gtx|rtx)|gabinete)/i,
+    reject: /(notebook|ultrabook|laptop|note\b|placa.?m[aã]e|kit\b|pc\b|computador|setup\s*gamer|desktop|cooler|fonte|\+\s*(rx|gtx|rtx)|gabinete)/i,
   },
   {
     id: "motherboard",
@@ -33,7 +33,7 @@ export const PARTS: PartDef[] = [
     query: "placa mae",
     hints: ["B550", "A520", "B450", "H610", "B760"],
     match: /(placa.?m[aã]e|motherboard|b450|b550|a520|x570|b760|h610|b660|a620|b650|x670)/i,
-    reject: /(notebook|note\b|placa\s*de\s*v[ií]deo|pc\s*gamer|computador|setup\s*gamer|desktop|suporte|bracket)/i,
+    reject: /(notebook|ultrabook|laptop|note\b|placa\s*de\s*v[ií]deo|pc\s*gamer|computador|setup\s*gamer|desktop|suporte|bracket)/i,
   },
   {
     id: "ram",
@@ -44,7 +44,7 @@ export const PARTS: PartDef[] = [
     query: "memoria ram ddr4",
     hints: ["DDR4 16GB", "DDR4 8GB", "DDR5 16GB", "2x8GB"],
     match: /(mem[oó]ria|ddr[345]|dimm|ram\b)/i,
-    reject: /(notebook|note\b|placa.?m[aã]e|ssd|hd\b|pc\s*gamer)/i,
+    reject: /(notebook|ultrabook|laptop|note\b|placa.?m[aã]e|ssd|hd\b|pc\s*gamer)/i,
   },
   {
     id: "gpu",
@@ -55,7 +55,7 @@ export const PARTS: PartDef[] = [
     query: "placa de video",
     hints: ["RTX 3060", "RX 6600", "GTX 1660", "RTX 4060"],
     match: /(placa\s*de\s*v[ií]deo|rtx|gtx|rx\s*\d|radeon|geforce|arc\s*[ab]\d)/i,
-    reject: /(notebook|note\b|pc\s*gamer|computador|setup\s*gamer|desktop|placa.?m[aã]e)/i,
+    reject: /(notebook|ultrabook|laptop|note\b|pc\s*gamer|computador|setup\s*gamer|desktop|placa.?m[aã]e)/i,
   },
   {
     id: "storage",
@@ -66,7 +66,7 @@ export const PARTS: PartDef[] = [
     query: "ssd nvme",
     hints: ["SSD 480GB", "NVMe 1TB", "SSD 240GB", "HD 1TB"],
     match: /(ssd|nvme|hd\b|hdd|m\.2)/i,
-    reject: /(notebook|note\b|pc\s*gamer|playstation|xbox|case\s*externo)/i,
+    reject: /(notebook|ultrabook|laptop|note\b|pc\s*gamer|playstation|xbox|case\s*externo)/i,
   },
   {
     id: "psu",
@@ -77,7 +77,7 @@ export const PARTS: PartDef[] = [
     query: "fonte atx",
     hints: ["fonte 550W", "fonte 650W", "80 plus", "fonte 500W"],
     match: /(fonte|psu|power\s*supply)/i,
-    reject: /(notebook|carregador\s*celular|fonte\s*notebook|pc\s*gamer)/i,
+    reject: /(notebook|ultrabook|laptop|carregador\s*celular|fonte\s*notebook|pc\s*gamer)/i,
   },
   {
     id: "case",
@@ -88,7 +88,7 @@ export const PARTS: PartDef[] = [
     query: "gabinete gamer",
     hints: ["gabinete atx", "gabinete mATX", "gabinete aquario"],
     match: /(gabinete|case\s*(gamer|atx|matx)|tower)/i,
-    reject: /(pc\s*gamer\s*completo|computador\s*completo|notebook)/i,
+    reject: /(pc\s*gamer\s*completo|computador\s*completo|notebook|ultrabook|laptop)/i,
   },
   {
     id: "cooler",
@@ -99,7 +99,7 @@ export const PARTS: PartDef[] = [
     query: "cooler processador",
     hints: ["air cooler", "water cooler 240", "cooler AMD", "cooler Intel"],
     match: /(cooler|watercooler|water\s*cooler|aircooler|dissipador)/i,
-    reject: /(notebook|cooler\s*para\s*note|pc\s*gamer\s*completo)/i,
+    reject: /(notebook|ultrabook|laptop|cooler\s*para\s*note|pc\s*gamer\s*completo)/i,
   },
 ];
 

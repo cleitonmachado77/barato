@@ -1,3 +1,10 @@
+import { fold } from "./fold";
+import {
+  findMunicipality,
+  nearestMunicipality,
+  resolveMunicipality,
+  searchMunicipalities,
+} from "./municipios";
 import type { City, Place } from "./types";
 
 export const CITIES: City[] = [
@@ -52,13 +59,7 @@ export const UF_STATE: Record<string, string> = Object.fromEntries(
   CITIES.map((c) => [c.uf, c.state]),
 );
 
-export function fold(value: string) {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim();
-}
+export { fold };
 
 export function haversineKm(aLat: number, aLng: number, bLat: number, bLng: number) {
   const toRad = (n: number) => (n * Math.PI) / 180;
@@ -71,43 +72,25 @@ export function haversineKm(aLat: number, aLng: number, bLat: number, bLng: numb
 }
 
 export function nearestCity(lat: number, lng: number): City {
-  return CITIES.reduce((best, city) =>
-    haversineKm(lat, lng, city.lat, city.lng) < haversineKm(lat, lng, best.lat, best.lng)
-      ? city
-      : best,
-  );
+  return nearestMunicipality(lat, lng);
 }
 
 export function findCity(name: string, uf?: string): City | undefined {
-  const n = fold(name);
-  return CITIES.find((c) => fold(c.name) === n && (!uf || c.uf === uf.toUpperCase()));
+  return findMunicipality(name, uf) || undefined;
 }
 
 export function matchCities(query: string): City[] {
   const q = fold(query);
   if (!q) return CITIES;
-  const starts = CITIES.filter((city) => fold(city.name).startsWith(q));
-  const contains = CITIES.filter(
-    (city) => !fold(city.name).startsWith(q) && (fold(city.name).includes(q) || fold(city.uf) === q),
-  );
-  return [...starts, ...contains];
+  return searchMunicipalities(query);
 }
 
 export function resolveCity(query: string): City | null {
-  const q = fold(query);
-  if (!q) return null;
-  const exact = CITIES.find((city) => fold(city.name) === q);
-  if (exact) return exact;
-  const prefix = CITIES.filter((city) => fold(city.name).startsWith(q));
-  return prefix.length === 1 ? prefix[0] : null;
+  return resolveMunicipality(query);
 }
 
 export function cityCoords(name?: string | null, uf?: string | null) {
-  if (!name) return null;
-  const n = fold(name);
-  const match =
-    CITIES.find((c) => fold(c.name) === n && (!uf || c.uf === uf.toUpperCase() || fold(c.state) === fold(uf))) ||
-    CITIES.find((c) => fold(c.name) === n);
+  const match = findMunicipality(name, uf);
   return match ? { lat: match.lat, lng: match.lng } : null;
 }
 
@@ -132,33 +115,21 @@ export function placeFromInput(input: {
   lng?: number;
 }): Place {
   if (input.city) {
-    const known = findCity(input.city, input.uf);
-    if (known) return toPlace(known);
+    const known = findCity(input.city, input.uf || input.state);
+    if (known) {
+      const place = toPlace(known);
+      if (typeof input.lat === "number" && typeof input.lng === "number") {
+        return { ...place, lat: input.lat, lng: input.lng };
+      }
+      return place;
+    }
   }
   if (typeof input.lat === "number" && typeof input.lng === "number") {
     const near = nearestCity(input.lat, input.lng);
-    const dist = haversineKm(input.lat, input.lng, near.lat, near.lng);
-    if (dist <= 80 && (!input.city || fold(input.city) === fold(near.name))) {
-      return {
-        ...toPlace(near),
-        lat: input.lat,
-        lng: input.lng,
-        facebook: input.city ? `${input.city}, Brazil` : near.facebook,
-        label: input.city ? `${input.city}, ${input.uf || near.uf}` : `${near.name}, ${near.uf}`,
-        city: input.city || near.name,
-        uf: input.uf || near.uf,
-        state: input.state || near.state,
-      };
-    }
     return {
-      city: input.city || near.name,
-      uf: input.uf || near.uf,
-      state: input.state || near.state,
+      ...toPlace(near),
       lat: input.lat,
       lng: input.lng,
-      facebook: `${input.city || near.name}, Brazil`,
-      olxPath: near.olxPath,
-      label: `${input.city || near.name}, ${input.uf || near.uf}`,
     };
   }
   return toPlace(CITIES[0]);

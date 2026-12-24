@@ -130,7 +130,7 @@ export function NewOffers({
                 // eslint-disable-next-line @next/next/no-img-element
                 <img className="offer-photo" src={offer.image} alt="" />
               ) : fallbackPhoto ? (
-                <PartFigure part={part} alt={offer.title} size={56} />
+                <PartFigure part={part} alt={offer.title} size={104} />
               ) : (
                 <div className="offer-photo ph" />
               )}

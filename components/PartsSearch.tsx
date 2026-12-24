@@ -10,6 +10,7 @@ import { NewOffers } from "@/components/NewOffers";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SourceBadge } from "@/components/SourceBadge";
 import { CITIES, findCity, fold, matchCities, resolveCity, toPlace } from "@/lib/cities";
+import { locateErrorMessage, locatePlace } from "@/lib/locate";
 import { PART_PAGE_BY_ID, PART_PAGES } from "@/lib/partPages";
 import { PARTS } from "@/lib/parts";
 import { listedLabel, sortListings } from "@/lib/sort";
@@ -136,32 +137,17 @@ export function PartsSearch({
   async function locate() {
     setGeoLoading(true);
     setError("");
-    if (!navigator.geolocation) {
-      setError("Seu navegador não libera localização.");
+    try {
+      const json = await locatePlace();
+      setPlace(json);
+      setCityDraft(json.city);
+      setCityOpen(false);
+      setCityError("");
+    } catch (error) {
+      setError(locateErrorMessage(error));
+    } finally {
       setGeoLoading(false);
-      return;
     }
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const res = await fetch(`/api/geo?lat=${pos.coords.latitude}&lng=${pos.coords.longitude}`);
-          const json = (await res.json()) as Place;
-          setPlace(json);
-          setCityDraft(json.city);
-          setCityOpen(false);
-          setCityError("");
-        } catch {
-          setError("Não rolou ler sua cidade agora.");
-        } finally {
-          setGeoLoading(false);
-        }
-      },
-      () => {
-        setError("Permissão de localização negada. Escolhe a cidade na mão.");
-        setGeoLoading(false);
-      },
-      { enableHighAccuracy: true, timeout: 12000 },
-    );
   }
 
   function pickCity(city: City) {

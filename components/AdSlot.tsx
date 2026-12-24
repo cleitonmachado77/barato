@@ -25,7 +25,11 @@ export function AdSlot({ slot, format = "auto", className }: AdSlotProps) {
 
     const tryPush = () => {
       if (pushed.current) return;
-      if (el.offsetWidth < 1 || el.offsetHeight < 1) return;
+      if (el.offsetWidth < 120 || el.offsetHeight < 50) return;
+      if (el.getAttribute("data-adsbygoogle-status")) {
+        pushed.current = true;
+        return;
+      }
       pushed.current = true;
       try {
         (window.adsbygoogle = window.adsbygoogle || []).push({});

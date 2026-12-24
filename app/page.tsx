@@ -9,6 +9,7 @@ import { PartFigure } from "@/components/PartFigure";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SourceBadge } from "@/components/SourceBadge";
 import { CITIES, fold, matchCities, resolveCity, toPlace } from "@/lib/cities";
+import { locateErrorMessage, locatePlace } from "@/lib/locate";
 import { PARTS } from "@/lib/parts";
 import { compatibility, listingCompatibility, listingSpecs } from "@/lib/specs";
 import { listedLabel, sortListings } from "@/lib/sort";
@@ -127,32 +128,17 @@ export default function HomePage() {
   async function locate() {
     setGeoLoading(true);
     setError("");
-    if (!navigator.geolocation) {
-      setError("Seu navegador não libera localização.");
+    try {
+      const json = await locatePlace();
+      setPlace(json);
+      setCityDraft(json.city);
+      setCityOpen(false);
+      setCityError("");
+    } catch (error) {
+      setError(locateErrorMessage(error));
+    } finally {
       setGeoLoading(false);
-      return;
     }
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const res = await fetch(`/api/geo?lat=${pos.coords.latitude}&lng=${pos.coords.longitude}`);
-          const json = (await res.json()) as Place;
-          setPlace(json);
-          setCityDraft(json.city);
-          setCityOpen(false);
-          setCityError("");
-        } catch {
-          setError("Não rolou ler sua cidade agora.");
-        } finally {
-          setGeoLoading(false);
-        }
-      },
-      () => {
-        setError("Permissão de localização negada. Escolhe a cidade na mão.");
-        setGeoLoading(false);
-      },
-      { enableHighAccuracy: true, timeout: 12000 },
-    );
   }
 
   function pickCity(city: City) {
@@ -271,7 +257,7 @@ export default function HomePage() {
       <div className="wrap">
         {!ready ? (
           <header className="page-intro">
-            <h1>Peças de computador usadas perto de você</h1>
+            <h1>Monte seu PC com peças perto de você!</h1>
             <p>
               Escolha a cidade e o raio. O BaratoHoje lista anúncios do Marketplace e da OLX na
               região e mostra o preço das mesmas peças nas lojas.

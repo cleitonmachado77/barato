@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { nearestCity, placeFromInput, toPlace, UF_STATE } from "@/lib/cities";
+import { findCity, haversineKm, nearestCity, toPlace } from "@/lib/cities";
 
 export async function GET(req: NextRequest) {
   const lat = Number(req.nextUrl.searchParams.get("lat"));
@@ -8,12 +8,19 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Coordenadas inválidas" }, { status: 400 });
   }
 
+  const nearest = nearestCity(lat, lng);
+  let chosen = nearest;
+
   try {
-    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=pt-BR`;
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=pt-BR&zoom=10&addressdetails=1`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
     const res = await fetch(url, {
-      headers: { "User-Agent": "BaratoHoje/1.0 (pc-builder local)" },
+      headers: { "User-Agent": "BaratoHoje/1.0 (https://www.baratohoje.com.br)" },
       cache: "no-store",
+      signal: ctrl.signal,
     });
+    clearTimeout(timer);
     if (res.ok) {
       const data = (await res.json()) as {
         address?: {
@@ -21,6 +28,7 @@ export async function GET(req: NextRequest) {
           town?: string;
           municipality?: string;
           village?: string;
+          county?: string;
           state?: string;
           ISO3166_2_lvl4?: string;
         };
@@ -29,24 +37,22 @@ export async function GET(req: NextRequest) {
         data.address?.city ||
         data.address?.town ||
         data.address?.municipality ||
-        data.address?.village;
+        data.address?.village ||
+        data.address?.county;
       const iso = data.address?.ISO3166_2_lvl4 || "";
-      const uf = iso.includes("-") ? iso.split("-")[1] : undefined;
-      if (city) {
-        return NextResponse.json(
-          placeFromInput({
-            city,
-            uf,
-            state: (uf && UF_STATE[uf]) || data.address?.state,
-            lat,
-            lng,
-          }),
-        );
+      const uf = iso.includes("-") ? iso.split("-")[1] : data.address?.state;
+      const matched = city ? findCity(city, uf) : undefined;
+      if (matched && haversineKm(lat, lng, matched.lat, matched.lng) <= 80) {
+        chosen = matched;
       }
     }
   } catch {
-    // fallback to nearest catalog city
+    // nearest municipality is enough when reverse geocoding fails
   }
 
-  return NextResponse.json(toPlace(nearestCity(lat, lng)));
+  return NextResponse.json({
+    ...toPlace(chosen),
+    lat,
+    lng,
+  });
 }

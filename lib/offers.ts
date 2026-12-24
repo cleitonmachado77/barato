@@ -1,6 +1,7 @@
 import { cacheGet, cacheSet } from "./cache";
 import { extractProduct, fold, type ProductKey } from "./models";
 import { PART_MAP } from "./parts";
+import { matchesQuery } from "./queryMatch";
 import { findStoreOffers } from "./storeSearch";
 import { STORES, storeLink } from "./stores";
 import type { NewOffer, OffersResponse, PartId, StoreId, StoreLink } from "./types";
@@ -18,6 +19,7 @@ function money(value: number | null) {
 function collectProducts(part: PartId, query: string, listings: OfferListingInput[]) {
   const groups = new Map<string, ProductKey & { usedPrice: number | null; order: number }>();
   listings.forEach((listing, index) => {
+    if (!matchesQuery(query, listing.title)) return;
     const product = extractProduct(part, listing.title);
     if (!product) return;
     const current = groups.get(product.key);
@@ -81,7 +83,7 @@ export async function buildOffers(
   const term = (query || def.query).trim();
   const products = collectProducts(part, term, listings);
   const cacheKey = JSON.stringify({
-    v: 9,
+    v: 10,
     part,
     term,
     products: products.map((item) => [item.key, item.usedPrice]),

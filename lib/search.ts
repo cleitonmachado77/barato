@@ -1,5 +1,6 @@
 import { cacheGet, cacheSet } from "./cache";
 import { isRelevant, PART_MAP } from "./parts";
+import { matchesQuery } from "./queryMatch";
 import { searchFacebookLobstr, searchFacebookPiloterr, searchOlx } from "./providers";
 import { sortListings } from "./sort";
 import type { Listing, PartId, Place, SearchResponse, SortMode } from "./types";
@@ -27,7 +28,7 @@ export async function searchParts(opts: {
   const query = (opts.query || def.query).trim();
   const sources = opts.sources?.length ? opts.sources : (["facebook", "olx"] as const);
   const cacheKey = JSON.stringify({
-    v: 6,
+    v: 8,
     part: opts.part,
     query,
     city: opts.place.label,
@@ -76,6 +77,7 @@ export async function searchParts(opts: {
   const merged = dedupe([...facebook, ...olx]).filter((item) => {
     if (junk.test(item.title)) return false;
     if (!isRelevant(opts.part, item.title)) return false;
+    if (!matchesQuery(query, item.title)) return false;
     if (opts.maxPrice && item.price != null && item.price > opts.maxPrice) return false;
     if (item.distanceKm != null && item.distanceKm > opts.radiusKm * 1.8 && !item.delivery) return false;
     return true;
