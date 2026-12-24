@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Header } from "@/components/Header";
+import { Icon } from "@/components/Icon";
 import { NewOffers } from "@/components/NewOffers";
 import { PartFigure } from "@/components/PartFigure";
 import { SourceBadge } from "@/components/SourceBadge";
@@ -33,6 +34,7 @@ export default function PartsPage() {
   const [sort, setSort] = useState<SortMode>("newest");
   const [maxPrice, setMaxPrice] = useState("");
   const [source, setSource] = useState<"all" | "facebook" | "olx">("all");
+  const [board, setBoard] = useState<"used" | "new">("used");
   const [loading, setLoading] = useState(false);
   const [geoLoading, setGeoLoading] = useState(false);
   const [error, setError] = useState("");
@@ -207,8 +209,10 @@ export default function PartsPage() {
       <Header />
       <div className="wrap parts-page">
         <div className="loc-panel">
+          <div className="panel-kicker">Local // 01</div>
           <div className="loc-box">
-            <div className="city-field">
+            <div className="city-field field">
+              <span>Cidade</span>
               <input
                 ref={cityInputRef}
                 value={cityDraft}
@@ -275,18 +279,23 @@ export default function PartsPage() {
                 </ul>
               )}
             </div>
-            <select value={radiusKm} onChange={(e) => setRadiusKm(Number(e.target.value))}>
-              {[10, 20, 40, 65, 100, 150].map((n) => (
-                <option key={n} value={n}>
-                  {n} km
-                </option>
-              ))}
-            </select>
+            <label className="field">
+              <span>Raio</span>
+              <select value={radiusKm} aria-label="Raio" onChange={(e) => setRadiusKm(Number(e.target.value))}>
+                {[10, 20, 40, 65, 100, 150].map((n) => (
+                  <option key={n} value={n}>
+                    {n} km
+                  </option>
+                ))}
+              </select>
+            </label>
             <button className="btn btn-sm" onClick={locate} disabled={geoLoading}>
+              <Icon name="gps" />
               {geoLoading ? "Lendo GPS..." : "Usar GPS"}
             </button>
             <button className="btn btn-yellow btn-sm" onMouseDown={(e) => e.preventDefault()} onClick={startSearch}>
-              Montar PC
+              <Icon name="search" />
+              Buscar peças
             </button>
           </div>
           {cityError && <p className="city-error">{cityError}</p>}
@@ -295,7 +304,10 @@ export default function PartsPage() {
 
         <section className="stage parts-stage">
           <div className="stage-head">
-            <h1>{part.name}</h1>
+            <div>
+              <div className="panel-kicker">Catálogo // {String(part.step).padStart(2, "0")}</div>
+              <h1>{part.name}</h1>
+            </div>
           </div>
 
           <div className="chips">
@@ -345,26 +357,37 @@ export default function PartsPage() {
               void search();
             }}
           >
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar peça" />
-            <input
-              value={maxPrice}
-              onChange={(e) => setMaxPrice(e.target.value)}
-              placeholder="Preço máx."
-              inputMode="numeric"
-            />
-            <select value={sort} onChange={(e) => setSort(e.target.value as SortMode)}>
-              <option value="newest">Mais novo e perto</option>
-              <option value="distance">Mais perto</option>
-              <option value="price_asc">Mais barato</option>
-              <option value="price_desc">Mais caro</option>
-            </select>
+            <label className="field">
+              <span>Busca</span>
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar peça" />
+            </label>
+            <label className="field">
+              <span>Preço máx.</span>
+              <input
+                value={maxPrice}
+                onChange={(e) => setMaxPrice(e.target.value)}
+                placeholder="Preço máx."
+                inputMode="numeric"
+              />
+            </label>
+            <label className="field">
+              <span>Ordem</span>
+              <select value={sort} onChange={(e) => setSort(e.target.value as SortMode)}>
+                <option value="newest">Mais novo e perto</option>
+                <option value="distance">Mais perto</option>
+                <option value="price_asc">Mais barato</option>
+                <option value="price_desc">Mais caro</option>
+              </select>
+            </label>
             <button className="btn btn-blue btn-sm" type="submit">
+              <Icon name="search" />
               Buscar
             </button>
           </form>
 
           {!ready && (
             <div className="empty">
+              <div className="panel-kicker">Busca // standby</div>
               <PartFigure part={part.id} alt={part.name} size={92} />
               <p>
                 Escolhe a cidade e busca.
@@ -379,9 +402,17 @@ export default function PartsPage() {
                 {data && !data.sources.facebook.ok ? " · Marketplace falhou" : ""}
                 {data && !data.sources.olx.ok ? " · OLX falhou" : ""}
               </p>
-              <div className="results-board">
+              <div className="board-tabs" role="tablist" aria-label="Tipo de anúncio">
+                <button type="button" role="tab" aria-selected={board === "used"} className={`board-tab ${board === "used" ? "on" : ""}`} onClick={() => setBoard("used")}>
+                  Usadas {loading ? "" : orderedListings.length}
+                </button>
+                <button type="button" role="tab" aria-selected={board === "new"} className={`board-tab ${board === "new" ? "on" : ""}`} onClick={() => setBoard("new")}>
+                  Novas {offersLoading ? "" : offers.length}
+                </button>
+              </div>
+              <div className={`results-board show-${board}`}>
               <div className="listings">
-                <div className="col-label">Usadas perto de você</div>
+                <div className="col-label">Usadas // perto</div>
                 {loading && <div className="loading">Buscando em {place.label}...</div>}
                 {!loading && orderedListings.length === 0 && (
                   <div className="empty">Nada nesse filtro. Tenta outro termo ou aumenta o raio.</div>
@@ -432,7 +463,7 @@ export default function PartsPage() {
         </section>
       </div>
       <footer className="footer">
-        <div className="wrap muted">Anúncios de terceiros, sempre confira a procedência. Links de loja nova podem gerar comissão, sem custo extra para você.</div>
+        <div className="wrap muted">BARATOHOJE // ANÚNCIOS DE TERCEIROS. CONFIRA A PROCEDÊNCIA. LINKS DE LOJA NOVA PODEM GERAR COMISSÃO, SEM CUSTO EXTRA.</div>
       </footer>
     </div>
   );

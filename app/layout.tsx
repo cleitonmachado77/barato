@@ -1,17 +1,31 @@
-import type { Metadata } from "next";
-import { IBM_Plex_Mono, Outfit } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Chakra_Petch, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
-const sans = Outfit({
+const sans = Plus_Jakarta_Sans({
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
   variable: "--font-sans",
 });
 
-const mono = IBM_Plex_Mono({
+const display = Chakra_Petch({
   subsets: ["latin"],
-  weight: ["400", "600"],
+  weight: ["500", "600", "700"],
+  variable: "--font-display",
+});
+
+const mono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["500", "700"],
   variable: "--font-mono",
 });
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#050814",
+};
 
 export const metadata: Metadata = {
   title: "BaratoHoje — Peças perto de você.",
@@ -22,7 +36,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="pt-BR">
-      <body className={`${sans.variable} ${mono.variable}`}>{children}</body>
+      <body className={`${sans.variable} ${display.variable} ${mono.variable}`}>{children}</body>
     </html>
   );
 }

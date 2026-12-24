@@ -10,7 +10,7 @@ export type PartId =
 
 export type Source = "facebook" | "olx" | "new";
 
-export type StoreId = "kabum" | "pichau" | "terabyte" | "amazon" | "mercadolivre";
+export type StoreId = "kabum" | "pichau" | "terabyte" | "amazon" | "mercadolivre" | "shopee";
 
 export type SortMode = "distance" | "price_asc" | "price_desc" | "newest";
 

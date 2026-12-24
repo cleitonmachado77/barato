@@ -6,6 +6,7 @@ export const STORES: Array<{ id: StoreId; name: string }> = [
   { id: "terabyte", name: "Terabyte" },
   { id: "amazon", name: "Amazon" },
   { id: "mercadolivre", name: "Mercado Livre" },
+  { id: "shopee", name: "Shopee" },
 ];
 
 function slug(query: string) {
@@ -49,10 +50,23 @@ function wrapAmazon(dest: string) {
 }
 
 function wrapMercadoLivre(dest: string) {
+  const word = process.env.MERCADOLIVRE_AFFILIATE_WORD;
   const matt = process.env.MERCADOLIVRE_AFFILIATE_MATT;
-  if (!matt) return { url: dest, affiliate: false };
+  if (!word || !matt) return { url: dest, affiliate: false };
   const join = dest.includes("?") ? "&" : "?";
-  return { url: `${dest}${join}matt_tool=${encodeURIComponent(matt)}`, affiliate: true };
+  return {
+    url: `${dest}${join}matt_word=${encodeURIComponent(word)}&matt_tool=${encodeURIComponent(matt)}`,
+    affiliate: true,
+  };
+}
+
+function wrapShopee(dest: string) {
+  const id = process.env.SHOPEE_AFFILIATE_ID;
+  if (!id) return { url: dest, affiliate: false };
+  return {
+    url: `https://s.shopee.com.br/an_redir?origin_link=${encodeURIComponent(dest)}&affiliate_id=${encodeURIComponent(id)}`,
+    affiliate: true,
+  };
 }
 
 export function storeDest(id: StoreId, query: string) {
@@ -60,6 +74,7 @@ export function storeDest(id: StoreId, query: string) {
   if (id === "pichau") return `https://www.pichau.com.br/search?q=${encodeURIComponent(query)}`;
   if (id === "terabyte") return `https://www.terabyteshop.com.br/busca?str=${encodeURIComponent(query)}`;
   if (id === "amazon") return `https://www.amazon.com.br/s?k=${encodeURIComponent(query)}`;
+  if (id === "shopee") return `https://shopee.com.br/search?keyword=${encodeURIComponent(query)}`;
   return `https://lista.mercadolivre.com.br/${slug(query)}`;
 }
 
@@ -68,6 +83,7 @@ export function wrapStoreUrl(id: StoreId, dest: string) {
   if (id === "pichau") return wrapPichau(dest);
   if (id === "terabyte") return wrapTerabyte(dest);
   if (id === "amazon") return wrapAmazon(dest);
+  if (id === "shopee") return wrapShopee(dest);
   return wrapMercadoLivre(dest);
 }
 

@@ -81,7 +81,7 @@ export async function buildOffers(
   const term = (query || def.query).trim();
   const products = collectProducts(part, term, listings);
   const cacheKey = JSON.stringify({
-    v: 8,
+    v: 9,
     part,
     term,
     products: products.map((item) => [item.key, item.usedPrice]),

@@ -10,6 +10,7 @@ const STORE_LOGO: Record<StoreId, string> = {
   terabyte: "/stores/terabyte.png",
   amazon: "/stores/amazon.svg",
   mercadolivre: "/stores/mercadolivre.png",
+  shopee: "/stores/shopee.svg",
 };
 
 const STORES: Array<{ id: StoreId; name: string }> = [
@@ -18,6 +19,7 @@ const STORES: Array<{ id: StoreId; name: string }> = [
   { id: "terabyte", name: "Terabyte" },
   { id: "amazon", name: "Amazon" },
   { id: "mercadolivre", name: "Mercado Livre" },
+  { id: "shopee", name: "Shopee" },
 ];
 
 type OfferSort = "price_asc" | "price_desc";
@@ -82,7 +84,7 @@ export function NewOffers({
   return (
     <aside className="offers-col">
       <div className="offers-head">
-        <div className="col-label">Novas nas lojas</div>
+        <div className="col-label">Produtos Novos</div>
         <div className="offers-filters">
           <button type="button" className={`chip ${store === "all" ? "on" : ""}`} onClick={() => setStore("all")}>
             Todas
