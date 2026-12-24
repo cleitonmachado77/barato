@@ -1,0 +1,8 @@
+User-Agent: *
+Allow: /
+Disallow: /api/
+
+User-Agent: Mediapartners-Google
+Allow: /
+
+Sitemap: https://www.baratohoje.com.br/sitemap.xml

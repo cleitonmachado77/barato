@@ -60,11 +60,13 @@ export function NewOffers({
   offers,
   loading,
   onChoose,
+  fallbackPhoto = true,
 }: {
   part: PartId;
   offers: NewOffer[];
   loading?: boolean;
   onChoose?: (offer: NewOffer) => void;
+  fallbackPhoto?: boolean;
 }) {
   const [store, setStore] = useState<"all" | StoreId>("all");
   const [sort, setSort] = useState<OfferSort>("price_asc");
@@ -127,8 +129,10 @@ export function NewOffers({
               {offer.image ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img className="offer-photo" src={offer.image} alt="" />
-              ) : (
+              ) : fallbackPhoto ? (
                 <PartFigure part={part} alt={offer.title} size={56} />
+              ) : (
+                <div className="offer-photo ph" />
               )}
               <div>
                 <h3>{offer.title}</h3>
@@ -164,10 +168,6 @@ export function NewOffers({
           );
         })}
       </div>
-      <p className="offers-note muted">
-        Os mesmos modelos dos anúncios usados, novos nas lojas. Alguns links podem gerar comissão para o BaratoHoje, sem
-        custo extra para você. Preço e estoque mudam na loja.
-      </p>
     </aside>
   );
 }

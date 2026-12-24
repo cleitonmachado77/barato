@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AdRails } from "@/components/AdRails";
 import { Header } from "@/components/Header";
 import { Icon } from "@/components/Icon";
 import { NewOffers, offerToListing } from "@/components/NewOffers";
@@ -263,9 +264,19 @@ export default function HomePage() {
   }
 
   return (
+    <AdRails>
     <div className="shell">
       <Header />
       <div className="wrap">
+        {!ready ? (
+          <header className="page-intro">
+            <h1>Peças de computador usadas perto de você</h1>
+            <p>
+              Escolha a cidade e o raio. O BaratoHoje lista anúncios do Marketplace e da OLX na
+              região e mostra o preço das mesmas peças nas lojas.
+            </p>
+          </header>
+        ) : null}
         <div className={`loc-panel ${ready && !locEdit ? "is-compact" : ""}`}>
           {ready && !locEdit ? (
             <div className="loc-compact">
@@ -698,8 +709,9 @@ export default function HomePage() {
         )}
       </div>
       <footer className="footer">
-        <div className="wrap muted">BARATOHOJE // ANÚNCIOS DE TERCEIROS. CONFIRA A PROCEDÊNCIA. LINKS DE LOJA NOVA PODEM GERAR COMISSÃO, SEM CUSTO EXTRA.</div>
+        <div className="wrap muted">BARATOHOJE // ANÚNCIOS DE TERCEIROS. CONFIRA A PROCEDÊNCIA. LINKS DE LOJA NOVA PODEM GERAR COMISSÃO, SEM CUSTO EXTRA. FOTOS DAS PEÇAS: WIKIMEDIA COMMONS. <a href="/privacidade">PRIVACIDADE</a></div>
       </footer>
     </div>
+    </AdRails>
   );
 }

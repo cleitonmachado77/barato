@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AdRails } from "@/components/AdRails";
 import { Header } from "@/components/Header";
 import { Icon } from "@/components/Icon";
 import { NewOffers } from "@/components/NewOffers";
-import { PartFigure } from "@/components/PartFigure";
 import { SourceBadge } from "@/components/SourceBadge";
 import { CITIES, fold, matchCities, resolveCity, toPlace } from "@/lib/cities";
 import { PARTS } from "@/lib/parts";
@@ -205,9 +205,17 @@ export default function PartsPage() {
   }
 
   return (
+    <AdRails>
     <div className="shell">
       <Header />
       <div className="wrap parts-page">
+        <header className="page-intro">
+          <h1>Buscar peças de computador</h1>
+          <p>
+            Pesquise pelo modelo. Os anúncios usados vêm da sua cidade; as ofertas novas aparecem
+            com o preço de cada loja.
+          </p>
+        </header>
         <div className="loc-panel">
           <div className="panel-kicker">Local // 01</div>
           <div className="loc-box">
@@ -306,7 +314,7 @@ export default function PartsPage() {
           <div className="stage-head">
             <div>
               <div className="panel-kicker">Catálogo // {String(part.step).padStart(2, "0")}</div>
-              <h1>{part.name}</h1>
+              <h2>{part.name}</h2>
             </div>
           </div>
 
@@ -388,7 +396,6 @@ export default function PartsPage() {
           {!ready && (
             <div className="empty">
               <div className="panel-kicker">Busca // standby</div>
-              <PartFigure part={part.id} alt={part.name} size={92} />
               <p>
                 Escolhe a cidade e busca.
               </p>
@@ -456,15 +463,16 @@ export default function PartsPage() {
                   </article>
                 ))}
               </div>
-              <NewOffers part={part.id} offers={offers} loading={offersLoading} />
+              <NewOffers part={part.id} offers={offers} loading={offersLoading} fallbackPhoto={false} />
               </div>
             </>
           )}
         </section>
       </div>
       <footer className="footer">
-        <div className="wrap muted">BARATOHOJE // ANÚNCIOS DE TERCEIROS. CONFIRA A PROCEDÊNCIA. LINKS DE LOJA NOVA PODEM GERAR COMISSÃO, SEM CUSTO EXTRA.</div>
+        <div className="wrap muted">BARATOHOJE // ANÚNCIOS DE TERCEIROS. CONFIRA A PROCEDÊNCIA. LINKS DE LOJA NOVA PODEM GERAR COMISSÃO, SEM CUSTO EXTRA. FOTOS DAS PEÇAS: WIKIMEDIA COMMONS. <a href="/privacidade">PRIVACIDADE</a></div>
       </footer>
     </div>
+    </AdRails>
   );
 }
