@@ -27,8 +27,8 @@ function explicitSocket(t: string) {
 }
 
 function cpuSocket(t: string) {
-  if (/ryzen\s*[79]\s*[789]\d{3}/.test(t) || /ryzen\s*5\s*[78]\d{3}/.test(t)) return "AM5";
-  if (/ryzen\s*[3579]\s*[1-5]\d{3}/.test(t) || /athlon/.test(t)) return "AM4";
+  if (/ryzen\s*(?:[3579]\s*)?[789]\d{3}/.test(t)) return "AM5";
+  if (/ryzen\s*(?:[3579]\s*)?[1-5]\d{3}/.test(t) || /athlon/.test(t)) return "AM4";
   if (/core\s*ultra/.test(t)) return "LGA1851";
   if (/i[3579][-\s]?1[234]\d{3}/.test(t)) return "LGA1700";
   if (/i[3579][-\s]?1[01]\d{3}/.test(t)) return "LGA1200";

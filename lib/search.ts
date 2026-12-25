@@ -28,7 +28,7 @@ export async function searchParts(opts: {
   const query = (opts.query || def.query).trim();
   const sources = opts.sources?.length ? opts.sources : (["facebook", "olx"] as const);
   const cacheKey = JSON.stringify({
-    v: 8,
+    v: 9,
     part: opts.part,
     query,
     city: opts.place.label,
@@ -79,7 +79,10 @@ export async function searchParts(opts: {
     if (!isRelevant(opts.part, item.title)) return false;
     if (!matchesQuery(query, item.title)) return false;
     if (opts.maxPrice && item.price != null && item.price > opts.maxPrice) return false;
-    if (item.distanceKm != null && item.distanceKm > opts.radiusKm * 1.8 && !item.delivery) return false;
+    if (item.distanceKm != null) {
+      const limit = item.delivery ? Math.max(opts.radiusKm * 2.5, opts.radiusKm + 50) : opts.radiusKm * 1.8;
+      if (item.distanceKm > limit) return false;
+    }
     return true;
   });
 

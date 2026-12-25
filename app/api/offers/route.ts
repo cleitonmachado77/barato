@@ -3,6 +3,7 @@ import { buildOffers, type OfferListingInput } from "@/lib/offers";
 import { PART_MAP } from "@/lib/parts";
 import type { PartId } from "@/lib/types";
 
+export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {

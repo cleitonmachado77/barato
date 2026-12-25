@@ -1,3 +1,4 @@
+import { isRelevant } from "./parts";
 import type { PartId } from "./types";
 
 export function fold(value: string) {
@@ -26,7 +27,7 @@ function ryzenSeries(model: string) {
 
 function cpuKey(title: string): ProductKey | null {
   const t = fold(title);
-  const ryzen = t.match(/ryzen\s*([3-9])?\s*(\d{4}\s*(?:x3d|xt|gt|ge|x|g|f)?)/);
+  const ryzen = t.match(/ryzen\s*([3-9])?\s*(\d{4}\s*(?:x3d|xt|gt|ge|x|g|f|t)?)/);
   if (ryzen) {
     const model = ryzen[2].replace(/\s+/g, "");
     const series = ryzen[1] || ryzenSeries(model);
@@ -178,5 +179,6 @@ export function sameProduct(part: PartId, title: string, key: string) {
   if (COMBO.test(title)) return false;
   if (/(open\s*box|usado|seminovo|recondicionado)/i.test(title)) return false;
   if (!looksLikePart(part, title)) return false;
+  if (!isRelevant(part, title)) return false;
   return extractProduct(part, title)?.key === key;
 }

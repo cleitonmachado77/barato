@@ -12,7 +12,7 @@ import { SourceBadge } from "@/components/SourceBadge";
 import { CITIES, findCity, fold, matchCities, resolveCity, toPlace } from "@/lib/cities";
 import { locateErrorMessage, locatePlace } from "@/lib/locate";
 import { PART_PAGE_BY_ID, PART_PAGES } from "@/lib/partPages";
-import { PARTS } from "@/lib/parts";
+import { guessPartFromQuery, PARTS } from "@/lib/parts";
 import { listedLabel, sortListings } from "@/lib/sort";
 import type { City, NewOffer, OffersResponse, PartId, Place, SearchResponse, SortMode } from "@/lib/types";
 
@@ -49,17 +49,25 @@ export function PartsSearch({
   const router = useRouter();
   const searchParams = useSearchParams();
   const startPart = PARTS.find((item) => item.id === initialPart) || PARTS[0];
+  const urlCity = cityFromParam(searchParams.get("cidade"));
+  const urlQuery = searchParams.get("q");
+  const urlPartId =
+    (searchParams.get("peca") as PartId | null) ||
+    (urlQuery ? guessPartFromQuery(urlQuery) : initialPart);
+  const urlPart = PARTS.find((item) => item.id === urlPartId) || startPart;
+  const urlRadius = Number(searchParams.get("raio"));
 
-  const [place, setPlace] = useState<Place>(toPlace(CITIES[0]));
-  const [cityDraft, setCityDraft] = useState(CITIES[0].name);
+  const [place, setPlace] = useState<Place>(urlCity ? toPlace(urlCity) : toPlace(CITIES[0]));
+  const [cityDraft, setCityDraft] = useState(urlCity?.name || CITIES[0].name);
   const [cityOpen, setCityOpen] = useState(false);
   const [cityHi, setCityHi] = useState(0);
   const [cityError, setCityError] = useState("");
   const [hydrated, setHydrated] = useState(false);
-  const [radiusKm, setRadiusKm] = useState(40);
+  const [radiusKm, setRadiusKm] = useState([10, 20, 40, 65, 100, 150].includes(urlRadius) ? urlRadius : 40);
   const [ready, setReady] = useState(false);
-  const [partId, setPartId] = useState<PartId>(startPart.id);
-  const [query, setQuery] = useState(startPart.query);
+  const [partId, setPartId] = useState<PartId>(urlPart.id);
+  const [query, setQuery] = useState(urlQuery || urlPart.query);
+  const [locEdit, setLocEdit] = useState(false);
   const [sort, setSort] = useState<SortMode>("newest");
   const [maxPrice, setMaxPrice] = useState("");
   const [source, setSource] = useState<"all" | "facebook" | "olx">("all");
@@ -72,7 +80,14 @@ export function PartsSearch({
   const [offersLoading, setOffersLoading] = useState(false);
   const cityDraftRef = useRef(cityDraft);
   const cityInputRef = useRef<HTMLInputElement>(null);
+  const writtenUrl = useRef<string | null>(null);
+  const queryRef = useRef(query);
+  const partIdRef = useRef(partId);
+  const readyRef = useRef(ready);
   cityDraftRef.current = cityDraft;
+  queryRef.current = query;
+  partIdRef.current = partId;
+  readyRef.current = ready;
 
   const part = PARTS.find((item) => item.id === partId) || PARTS[0];
   const orderedListings = sortListings(data?.listings || [], sort);
@@ -85,43 +100,57 @@ export function PartsSearch({
     params.set("q", nextQuery);
     if (nextRadius !== 40) params.set("raio", String(nextRadius));
     const path = categoryNav ? `/pecas/${PART_PAGE_BY_ID[nextPart].slug}` : "/pecas";
+    writtenUrl.current = params.toString();
     router.replace(`${path}?${params.toString()}`, { scroll: false });
   }
 
   useEffect(() => {
-    const urlCity = cityFromParam(searchParams.get("cidade"));
-    const urlPart = (searchParams.get("peca") as PartId | null) || initialPart;
-    const nextPart = PARTS.find((item) => item.id === urlPart) || startPart;
-    const urlQuery = searchParams.get("q");
-    const urlRadius = Number(searchParams.get("raio"));
+    const stamp = searchParams.toString();
+    const nextCity = cityFromParam(searchParams.get("cidade"));
+    const nextQueryParam = searchParams.get("q");
+    const nextPartId =
+      (searchParams.get("peca") as PartId | null) ||
+      (nextQueryParam ? guessPartFromQuery(nextQueryParam) : initialPart);
+    const nextPart = PARTS.find((item) => item.id === nextPartId) || startPart;
+    const nextRadius = Number(searchParams.get("raio"));
 
-    try {
-      const raw = localStorage.getItem(STORAGE);
-      if (raw) {
-        const saved = JSON.parse(raw) as Saved;
-        if (!urlCity && saved.place) {
-          setPlace(saved.place);
-          setCityDraft(saved.place.city);
+    if (!hydrated) {
+      try {
+        const raw = localStorage.getItem(STORAGE);
+        if (raw) {
+          const saved = JSON.parse(raw) as Saved;
+          if (!nextCity && saved.place) {
+            setPlace(saved.place);
+            setCityDraft(saved.place.city);
+          }
+          if (!searchParams.get("raio") && saved.radiusKm) setRadiusKm(saved.radiusKm);
         }
-        if (!searchParams.get("raio") && saved.radiusKm) setRadiusKm(saved.radiusKm);
+      } catch {
+        /* ignore */
       }
-    } catch {
-      /* ignore */
     }
 
-    if (urlCity) {
-      setPlace(toPlace(urlCity));
-      setCityDraft(urlCity.name);
+    if (hydrated && writtenUrl.current === stamp) return;
+
+    if (nextCity) {
+      setPlace(toPlace(nextCity));
+      setCityDraft(nextCity.name);
     }
+    const nextQuery = nextQueryParam || nextPart.query;
+    const queryChanged = nextQuery !== queryRef.current;
+    const partChanged = nextPart.id !== partIdRef.current;
     setPartId(nextPart.id);
-    setQuery(urlQuery || nextPart.query);
-    if ([10, 20, 40, 65, 100, 150].includes(urlRadius)) setRadiusKm(urlRadius);
-    if (urlCity || searchParams.get("q") || searchParams.get("peca") || categoryNav) {
-      setReady(Boolean(urlCity) || categoryNav);
+    setQuery(nextQuery);
+    if ([10, 20, 40, 65, 100, 150].includes(nextRadius)) setRadiusKm(nextRadius);
+    if (nextCity || nextQueryParam || searchParams.get("peca") || categoryNav) {
+      setReady(Boolean(nextCity) || categoryNav || Boolean(nextQueryParam));
     }
     setHydrated(true);
+    if (hydrated && readyRef.current && queryChanged && !partChanged) {
+      void search(nextQuery);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [searchParams]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -223,11 +252,11 @@ export function PartsSearch({
   }
 
   useEffect(() => {
-    if (!ready) return;
+    if (!hydrated || !ready) return;
     writeUrl(place, part.id, query, radiusKm);
     void search(query);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, part.id, place.label, radiusKm, source]);
+  }, [hydrated, ready, part.id, place.label, radiusKm, source]);
 
   function choosePart(id: PartId) {
     const next = PARTS.find((item) => item.id === id) || PARTS[0];
@@ -252,6 +281,7 @@ export function PartsSearch({
       return;
     }
     setReady(true);
+    setLocEdit(false);
   }
 
   return (
@@ -270,8 +300,20 @@ export function PartsSearch({
               ))}
             </nav>
           </header>
-          <div className="loc-panel">
-            <div className="panel-kicker">Local // 01</div>
+          <div className={`loc-panel ${ready && !locEdit ? "is-compact" : ""}`}>
+            {ready && !locEdit ? (
+              <div className="loc-compact">
+                <p>
+                  <Icon name="pin" />
+                  {place.label} · {radiusKm} km
+                </p>
+                <button className="btn btn-sm" type="button" onClick={() => setLocEdit(true)}>
+                  Alterar
+                </button>
+              </div>
+            ) : (
+            <>
+            <div className="panel-kicker">Localização</div>
             <div className="loc-box">
               <div className="city-field field">
                 <span>Cidade</span>
@@ -362,12 +404,14 @@ export function PartsSearch({
             </div>
             {cityError && <p className="city-error">{cityError}</p>}
             {error && !ready && <p className="city-error">{error}</p>}
+            </>
+            )}
           </div>
 
           <section className="stage parts-stage">
             <div className="stage-head">
               <div>
-                <div className="panel-kicker">Catálogo // {String(part.step).padStart(2, "0")}</div>
+                <div className="panel-kicker">Departamento</div>
                 <h2>{part.name}</h2>
               </div>
             </div>
@@ -453,7 +497,7 @@ export function PartsSearch({
 
             {!ready && (
               <div className="empty">
-                <div className="panel-kicker">Busca // standby</div>
+                <div className="panel-kicker">Busca</div>
                 <p>Escolhe a cidade e busca.</p>
               </div>
             )}
@@ -487,7 +531,7 @@ export function PartsSearch({
                 </div>
                 <div className={`results-board show-${board}`}>
                   <div className="listings">
-                    <div className="col-label">Usadas // perto</div>
+                    <div className="col-label">Peças usadas perto de você</div>
                     {loading && <div className="loading">Buscando em {place.label}...</div>}
                     {!loading && orderedListings.length === 0 && (
                       <div className="empty">Nada nesse filtro. Tenta outro termo ou aumenta o raio.</div>
@@ -513,7 +557,7 @@ export function PartsSearch({
                             <h3>{listing.title}</h3>
                             <div className="meta">
                               <SourceBadge source={listing.source} />
-                              <span>
+                              <span className="meta-place">
                                 {listing.city || "cidade ?"}
                                 {listing.state ? `/${listing.state}` : ""}
                                 {listing.district ? ` · ${listing.district}` : ""}

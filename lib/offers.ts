@@ -39,6 +39,19 @@ function collectProducts(part: PartId, query: string, listings: OfferListingInpu
   return [...groups.values()].sort((a, b) => a.order - b.order).slice(0, 20);
 }
 
+async function mapPool<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>) {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  async function run() {
+    while (next < items.length) {
+      const index = next++;
+      out[index] = await worker(items[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => run()));
+  return out;
+}
+
 async function offerFromProduct(
   part: PartId,
   product: ProductKey & { usedPrice: number | null },
@@ -83,7 +96,7 @@ export async function buildOffers(
   const term = (query || def.query).trim();
   const products = collectProducts(part, term, listings);
   const cacheKey = JSON.stringify({
-    v: 10,
+    v: 25,
     part,
     term,
     products: products.map((item) => [item.key, item.usedPrice]),
@@ -91,7 +104,7 @@ export async function buildOffers(
   const cached = cacheGet<OffersResponse>(cacheKey);
   if (cached) return cached;
 
-  const offers = await Promise.all(products.map((product) => offerFromProduct(part, product)));
+  const offers = await mapPool(products, 3, (product) => offerFromProduct(part, product));
   offers.sort((a, b) => {
     if (a.price == null && b.price == null) return 0;
     if (a.price == null) return 1;

@@ -86,7 +86,7 @@ export function NewOffers({
   return (
     <aside className="offers-col">
       <div className="offers-head">
-        <div className="col-label">Produtos Novos</div>
+        <div className="col-label">Produtos novos e ofertas</div>
         <div className="offers-filters">
           <button type="button" className={`chip ${store === "all" ? "on" : ""}`} onClick={() => setStore("all")}>
             Todas

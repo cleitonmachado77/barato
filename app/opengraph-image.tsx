@@ -20,7 +20,7 @@ export default async function OpenGraphImage() {
           flexDirection: "column",
           justifyContent: "center",
           padding: "72px",
-          background: "linear-gradient(165deg, #000b46 0%, #0f68e3 52%, #050814 100%)",
+          background: "linear-gradient(165deg, #2a2a2a 0%, #1f1f1f 48%, #0f68e3 100%)",
         }}
       >
         <img src={src} width={560} height={170} alt="" />

@@ -27,7 +27,7 @@ export default function ContactPage() {
     <div className="shell">
       <Header />
       <main className="wrap legal-page">
-        <p className="panel-kicker">Contato // 01</p>
+        <p className="panel-kicker">Atendimento</p>
         <h1>Contato</h1>
         <p>
           Para dúvidas sobre o site, anúncios, privacidade ou parcerias, escreva para o e-mail

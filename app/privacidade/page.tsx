@@ -26,7 +26,7 @@ export default function PrivacyPage() {
     <div className="shell">
       <Header />
       <main className="wrap legal-page">
-        <p className="panel-kicker">Legal // 01</p>
+        <p className="panel-kicker">Institucional</p>
         <h1>Privacidade</h1>
         <p>
           O BaratoHoje ajuda a encontrar peças de computador perto de você. Esta página explica quais

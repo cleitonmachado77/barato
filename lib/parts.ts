@@ -55,7 +55,7 @@ export const PARTS: PartDef[] = [
     query: "placa de video",
     hints: ["RTX 3060", "RX 6600", "GTX 1660", "RTX 4060"],
     match: /(placa\s*de\s*v[ií]deo|rtx|gtx|rx\s*\d|radeon|geforce|arc\s*[ab]\d)/i,
-    reject: /(notebook|ultrabook|laptop|note\b|pc\s*gamer|computador|setup\s*gamer|desktop|placa.?m[aã]e)/i,
+    reject: /(notebook|ultrabook|laptop|note\b|pc\s*gamer|computador|setup\s*gamer|desktop|placa.?m[aã]e|suporte|bracket|\briser\b|cabo\s*(extensor|riser)|backplate)/i,
   },
   {
     id: "storage",
@@ -112,4 +112,13 @@ export function isRelevant(part: PartId, title: string) {
   const def = PART_MAP[part];
   if (def.reject.test(title)) return false;
   return def.match.test(title);
+}
+
+export function guessPartFromQuery(query: string): PartId {
+  const ranked = [...PARTS].sort((a, b) => b.query.length - a.query.length);
+  for (const part of ranked) {
+    if (part.reject.test(query)) continue;
+    if (part.match.test(query)) return part.id;
+  }
+  return "cpu";
 }

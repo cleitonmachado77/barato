@@ -1,11 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ["impers", "koffi"],
   experimental: {
     turbopackFileSystemCacheForDev: false,
-  },
-  async redirects() {
-    return [{ source: "/montar", destination: "/", permanent: true }];
   },
   images: {
     remotePatterns: [
