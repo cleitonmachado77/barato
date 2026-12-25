@@ -61,10 +61,11 @@ export function UnifiedResults({
   offersLoading,
   sort,
   source,
-  picks,
-  confirmId,
+  picks = {},
+  confirmId = "",
   placeLabel,
   onChoose,
+  selectable = true,
 }: {
   part: PartId;
   listings: Listing[];
@@ -73,10 +74,11 @@ export function UnifiedResults({
   offersLoading?: boolean;
   sort: SortMode;
   source: "all" | "facebook" | "olx";
-  picks: Partial<Record<PartId, BuildPick>>;
-  confirmId: string;
+  picks?: Partial<Record<PartId, BuildPick>>;
+  confirmId?: string;
   placeLabel: string;
-  onChoose: (listing: Listing) => void;
+  onChoose?: (listing: Listing) => void;
+  selectable?: boolean;
 }) {
   const cards = sortUnified(
     unifyResults(part, listings, offers).filter((card) => {
@@ -100,10 +102,12 @@ export function UnifiedResults({
           const usedRows = [marketplace, olx].filter((item): item is Listing => Boolean(item));
           const stores = storeRows(card.offer);
           const newListing = card.offer ? offerToListing(card.offer) : null;
-          const issues = [
-            ...usedRows.flatMap((listing) => listingCompatibility(part, listing, picks)),
-            ...(newListing ? listingCompatibility(part, newListing, picks) : []),
-          ].filter((note, index, list) => list.findIndex((item) => item.text === note.text) === index);
+          const issues = selectable
+            ? [
+                ...usedRows.flatMap((listing) => listingCompatibility(part, listing, picks)),
+                ...(newListing ? listingCompatibility(part, newListing, picks) : []),
+              ].filter((note, index, list) => list.findIndex((item) => item.text === note.text) === index)
+            : [];
           const blocked = issues.some((note) => note.level === "block");
 
           return (
@@ -114,6 +118,30 @@ export function UnifiedResults({
                 {usedRows.map((listing) => {
                   const count = card.listings.filter((item) => item.source === listing.source).length;
                   const marketplace = listing.source === "facebook";
+                  if (!selectable) {
+                    return (
+                      <a
+                        className={`price-row price-row-store price-row-used ${marketplace ? "store-logo-marketplace" : "store-logo-olx"}`}
+                        key={listing.id}
+                        href={listing.url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <div className="price-row-source">
+                          <span className="price-row-logo">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={marketplace ? "/sources/facebook.svg" : "/sources/olx.svg"} alt="" />
+                          </span>
+                          <span>
+                            {marketplace ? "Marketplace" : "OLX"}
+                            {count > 1 ? ` · ${count}` : ""}
+                          </span>
+                        </div>
+                        <b>{listing.priceLabel}</b>
+                        <span className="price-row-go">Abrir</span>
+                      </a>
+                    );
+                  }
                   return (
                     <div
                       className={`price-row price-row-store price-row-used ${marketplace ? "store-logo-marketplace" : "store-logo-olx"}`}
@@ -131,7 +159,7 @@ export function UnifiedResults({
                       </div>
                       <b>{listing.priceLabel}</b>
                       <div className="price-row-used-go">
-                        <button className="price-row-go" type="button" onClick={() => onChoose(listing)}>
+                        <button className="price-row-go" type="button" onClick={() => onChoose?.(listing)}>
                           {confirmId === listing.id ? "Confirmar" : "Escolher"}
                         </button>
                         <a className="price-row-go" href={listing.url} target="_blank" rel="noreferrer">
@@ -166,14 +194,14 @@ export function UnifiedResults({
                     {note.text}
                   </p>
                 ))}
-              {usedRows.some((listing) => confirmId === listing.id) || (newListing && confirmId === newListing.id) ? (
+              {selectable && (usedRows.some((listing) => confirmId === listing.id) || (newListing && confirmId === newListing.id)) ? (
                 <p className="compat block">Esse anúncio parece incompatível. Clica de novo só se o vendedor confirmar.</p>
               ) : null}
-              {card.offer ? (
+              {selectable && card.offer ? (
                 <button
                   className="btn btn-yellow btn-sm unified-choose-new"
                   type="button"
-                  onClick={() => onChoose(offerToListing(card.offer!))}
+                  onClick={() => onChoose?.(offerToListing(card.offer!))}
                 >
                   {newListing && confirmId === newListing.id ? "Confirmar nova" : "Escolher a mais barata nova"}
                 </button>

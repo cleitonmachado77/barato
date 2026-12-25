@@ -29,7 +29,7 @@ export default function PartsPage() {
     <Suspense fallback={<div className="shell" />}>
       <PartsSearch
         heading="Buscar peças de computador"
-        intro="Pesquise pelo modelo. Os anúncios usados vêm da sua cidade; as ofertas novas aparecem com o preço de cada loja."
+        intro="Pesquise pelo modelo. Cada peça aparece com a foto e os preços do Marketplace, da OLX e das lojas no mesmo quadro."
       />
     </Suspense>
   );

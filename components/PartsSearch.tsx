@@ -5,14 +5,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Header } from "@/components/Header";
 import { Icon } from "@/components/Icon";
-import { NewOffers } from "@/components/NewOffers";
 import { SiteFooter } from "@/components/SiteFooter";
-import { SourceBadge } from "@/components/SourceBadge";
+import { UnifiedResults } from "@/components/UnifiedResults";
 import { CITIES, findCity, fold, matchCities, resolveCity, toPlace } from "@/lib/cities";
 import { locateErrorMessage, locatePlace } from "@/lib/locate";
 import { PART_PAGE_BY_ID, PART_PAGES } from "@/lib/partPages";
 import { guessPartFromQuery, PARTS } from "@/lib/parts";
-import { listedLabel, sortListings } from "@/lib/sort";
 import type { City, NewOffer, OffersResponse, PartId, Place, SearchResponse, SortMode } from "@/lib/types";
 
 const STORAGE = "pcpobre-build-v1";
@@ -70,7 +68,6 @@ export function PartsSearch({
   const [sort, setSort] = useState<SortMode>("newest");
   const [maxPrice, setMaxPrice] = useState("");
   const [source, setSource] = useState<"all" | "facebook" | "olx">("all");
-  const [board, setBoard] = useState<"used" | "new">("used");
   const [loading, setLoading] = useState(false);
   const [geoLoading, setGeoLoading] = useState(false);
   const [error, setError] = useState("");
@@ -89,7 +86,7 @@ export function PartsSearch({
   readyRef.current = ready;
 
   const part = PARTS.find((item) => item.id === partId) || PARTS[0];
-  const orderedListings = sortListings(data?.listings || [], sort);
+  const visibleListings = data?.listings || [];
   const cityMatches = useMemo(() => matchCities(cityDraft), [cityDraft]);
 
   function writeUrl(nextPlace: Place, nextPart: PartId, nextQuery: string, nextRadius: number) {
@@ -216,7 +213,7 @@ export function PartsSearch({
           query: nextQuery,
           maxPrice: maxPrice ? Number(maxPrice) : undefined,
           sort,
-          sources: source === "all" ? ["facebook", "olx"] : [source],
+          sources: ["facebook", "olx"],
         }),
       });
       const json = await res.json();
@@ -255,7 +252,7 @@ export function PartsSearch({
     writeUrl(place, part.id, query, radiusKm);
     void search(query);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, ready, part.id, place.label, radiusKm, source]);
+  }, [hydrated, ready, part.id, place.label, radiusKm]);
 
   function choosePart(id: PartId) {
     const next = PARTS.find((item) => item.id === id) || PARTS[0];
@@ -503,79 +500,21 @@ export function PartsSearch({
             {ready && (loading || data || offers.length > 0 || offersLoading) && (
               <>
                 <p className="muted results-meta">
-                  {loading ? "Buscando..." : `${orderedListings.length} usadas · ${offers.length} novas`}
+                  {loading ? "Buscando..." : `${visibleListings.length} usadas · ${offers.length} novas no mesmo quadro`}
                   {data && !data.sources.facebook.ok ? " · Marketplace falhou" : ""}
                   {data && !data.sources.olx.ok ? " · OLX falhou" : ""}
                 </p>
-                <div className="board-tabs" role="tablist" aria-label="Tipo de anúncio">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={board === "used"}
-                    className={`board-tab ${board === "used" ? "on" : ""}`}
-                    onClick={() => setBoard("used")}
-                  >
-                    Usadas {loading ? "" : orderedListings.length}
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={board === "new"}
-                    className={`board-tab ${board === "new" ? "on" : ""}`}
-                    onClick={() => setBoard("new")}
-                  >
-                    Novas {offersLoading ? "" : offers.length}
-                  </button>
-                </div>
-                <div className={`results-board show-${board}`}>
-                  <div className="listings">
-                    <div className="col-label">Peças usadas perto de você</div>
-                    {loading && <div className="loading">Buscando em {place.label}...</div>}
-                    {!loading && orderedListings.length === 0 && (
-                      <div className="empty">Nada nesse filtro. Tenta outro termo ou aumenta o raio.</div>
-                    )}
-                    {!loading &&
-                      orderedListings.map((listing) => (
-                        <article className="listing" key={listing.id}>
-                          {listing.image ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={listing.image}
-                              alt=""
-                              referrerPolicy="no-referrer"
-                              onError={(e) => {
-                                e.currentTarget.style.display = "none";
-                                const fallback = e.currentTarget.nextElementSibling as HTMLElement | null;
-                                if (fallback) fallback.style.display = "block";
-                              }}
-                            />
-                          ) : null}
-                          <div className="ph" style={{ display: listing.image ? "none" : "block" }} />
-                          <div>
-                            <h3>{listing.title}</h3>
-                            <div className="meta">
-                              <SourceBadge source={listing.source} />
-                              <span className="meta-place">
-                                {listing.city || "cidade ?"}
-                                {listing.state ? `/${listing.state}` : ""}
-                                {listing.district ? ` · ${listing.district}` : ""}
-                              </span>
-                              {listing.distanceKm != null && <span>~{listing.distanceKm} km</span>}
-                              {listedLabel(listing.createdAt) && <span>{listedLabel(listing.createdAt)}</span>}
-                              {listing.delivery && <span>entrega</span>}
-                            </div>
-                            <div className="price">{listing.priceLabel}</div>
-                          </div>
-                          <div className="listing-actions">
-                            <a className="btn btn-sm" href={listing.url} target="_blank" rel="noreferrer">
-                              Ver anúncio
-                            </a>
-                          </div>
-                        </article>
-                      ))}
-                  </div>
-                  <NewOffers part={part.id} offers={offers} loading={offersLoading} fallbackPhoto={false} />
-                </div>
+                <UnifiedResults
+                  part={part.id}
+                  listings={visibleListings}
+                  offers={offers}
+                  loading={loading}
+                  offersLoading={offersLoading}
+                  sort={sort}
+                  source={source}
+                  placeLabel={place.label}
+                  selectable={false}
+                />
               </>
             )}
           </section>
