@@ -69,6 +69,21 @@ async function offerFromProduct(
     };
   });
 
+  const pricedRefs = [
+    ...stores.map((store) => store.price).filter((price): price is number => price != null && price > 0),
+    ...(product.usedPrice && product.usedPrice > 0 ? [product.usedPrice] : []),
+  ].sort((a, b) => a - b);
+  if (pricedRefs.length >= 2) {
+    const median = pricedRefs[Math.floor(pricedRefs.length / 2)];
+    for (const store of stores) {
+      if (store.price == null) continue;
+      if (store.price < median * 0.45 || store.price > median * 2.4) {
+        store.price = null;
+        store.priceLabel = undefined;
+      }
+    }
+  }
+
   const priced = stores.filter((store) => store.price != null).sort((a, b) => (a.price || 0) - (b.price || 0));
   const cheapest = priced[0] || null;
   const image = cheapest?.image || stores.find((store) => store.image)?.image || null;
@@ -96,7 +111,7 @@ export async function buildOffers(
   const term = (query || def.query).trim();
   const products = collectProducts(part, term, listings);
   const cacheKey = JSON.stringify({
-    v: 25,
+    v: 26,
     part,
     term,
     products: products.map((item) => [item.key, item.usedPrice]),

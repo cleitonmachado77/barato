@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AdRails } from "@/components/AdRails";
 import { Header } from "@/components/Header";
 import { Icon } from "@/components/Icon";
 import { NewOffers } from "@/components/NewOffers";
@@ -285,9 +284,8 @@ export function PartsSearch({
   }
 
   return (
-    <AdRails>
-      <div className="shell">
-        <Header />
+    <div className="shell">
+      <Header />
         <div className="wrap parts-page">
           <header className="page-intro">
             <h1>{heading}</h1>
@@ -582,8 +580,7 @@ export function PartsSearch({
             )}
           </section>
         </div>
-        <SiteFooter />
-      </div>
-    </AdRails>
+      <SiteFooter />
+    </div>
   );
 }

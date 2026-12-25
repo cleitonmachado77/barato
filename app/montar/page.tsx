@@ -1,18 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AdRails } from "@/components/AdRails";
 import { Header } from "@/components/Header";
 import { Icon } from "@/components/Icon";
-import { NewOffers, offerToListing } from "@/components/NewOffers";
+import { offerToListing } from "@/components/NewOffers";
 import { PartFigure } from "@/components/PartFigure";
 import { SiteFooter } from "@/components/SiteFooter";
-import { SourceBadge } from "@/components/SourceBadge";
+import { UnifiedResults } from "@/components/UnifiedResults";
 import { CITIES, fold, matchCities, resolveCity, toPlace } from "@/lib/cities";
 import { locateErrorMessage, locatePlace } from "@/lib/locate";
 import { PARTS } from "@/lib/parts";
 import { compatibility, listingCompatibility, listingSpecs } from "@/lib/specs";
-import { listedLabel, sortListings } from "@/lib/sort";
 import type { BuildPick, City, Listing, NewOffer, OffersResponse, PartId, Place, SearchResponse, SortMode } from "@/lib/types";
 
 const STORAGE = "pcpobre-build-v1";
@@ -43,7 +41,6 @@ export default function BuildPage() {
   const [sort, setSort] = useState<SortMode>("newest");
   const [maxPrice, setMaxPrice] = useState("");
   const [source, setSource] = useState<"all" | "facebook" | "olx">("all");
-  const [board, setBoard] = useState<"used" | "new">("used");
   const [loading, setLoading] = useState(false);
   const [geoLoading, setGeoLoading] = useState(false);
   const [error, setError] = useState("");
@@ -57,8 +54,7 @@ export default function BuildPage() {
   cityDraftRef.current = cityDraft;
 
   const part = PARTS[Math.min(step, PARTS.length - 1)];
-  const visibleListings = data?.listings || [];
-  const orderedListings = sortListings(visibleListings, sort);
+  const visibleListings = (data?.listings || []).filter((listing) => source === "all" || listing.source === source);
   const cityMatches = useMemo(() => matchCities(cityDraft), [cityDraft]);
   const compatibleOffers = useMemo(
     () =>
@@ -179,7 +175,7 @@ export default function BuildPage() {
           query: nextQuery,
           maxPrice: maxPrice ? Number(maxPrice) : undefined,
           sort,
-          sources: source === "all" ? ["facebook", "olx"] : [source],
+          sources: ["facebook", "olx"],
         }),
       });
       const json = await res.json();
@@ -217,7 +213,7 @@ export default function BuildPage() {
     if (!ready || step >= PARTS.length) return;
     void search(queryFor(part));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, step, place.label, radiusKm, source]);
+  }, [ready, step, place.label, radiusKm]);
 
   function choose(listing: Listing) {
     const issues = listingCompatibility(part.id, listing, picks);
@@ -252,20 +248,17 @@ export default function BuildPage() {
 
   if (!hydrated) {
     return (
-      <AdRails>
-        <div className="shell">
-          <Header />
-          <div className="wrap">
-            <div className="loading">Carregando montagem...</div>
-          </div>
-          <SiteFooter />
+      <div className="shell">
+        <Header />
+        <div className="wrap">
+          <div className="loading">Carregando montagem...</div>
         </div>
-      </AdRails>
+        <SiteFooter />
+      </div>
     );
   }
 
   return (
-    <AdRails>
     <div className="shell">
       <Header />
       <div className="wrap">
@@ -571,84 +564,23 @@ export default function BuildPage() {
                   {(loading || data || compatibleOffers.length > 0 || offersLoading) && (
                     <>
                       <p className="muted results-meta">
-                        {loading ? "Buscando..." : `${orderedListings.length} usadas · ${compatibleOffers.length} novas`}
+                        {loading ? "Buscando..." : `${visibleListings.length} usadas · ${compatibleOffers.length} novas no mesmo quadro`}
                         {data && !data.sources.facebook.ok ? " · Marketplace falhou" : ""}
                         {data && !data.sources.olx.ok ? " · OLX falhou" : ""}
                       </p>
-                      <div className="board-tabs" role="tablist" aria-label="Tipo de anúncio">
-                        <button type="button" role="tab" aria-selected={board === "used"} className={`board-tab ${board === "used" ? "on" : ""}`} onClick={() => setBoard("used")}>
-                          Usadas {loading ? "" : orderedListings.length}
-                        </button>
-                        <button type="button" role="tab" aria-selected={board === "new"} className={`board-tab ${board === "new" ? "on" : ""}`} onClick={() => setBoard("new")}>
-                          Novas {offersLoading ? "" : compatibleOffers.length}
-                        </button>
-                      </div>
-                      <div className={`results-board show-${board}`}>
-                      <div className="listings">
-                        <div className="col-label">Peças usadas perto de você</div>
-                        {loading && <div className="loading">Buscando em {place.label}...</div>}
-                        {!loading && orderedListings.length === 0 && (
-                          <div className="empty">Nada nesse filtro. Tenta outro termo ou aumenta o raio.</div>
-                        )}
-                        {!loading && orderedListings.map((listing) => {
-                          const issues = listingCompatibility(part.id, listing, picks).filter((note) => note.level === "block");
-                          const blocked = issues.length > 0;
-                          return (
-                          <article className={`listing ${blocked ? "bad" : ""}`} key={listing.id}>
-                            {listing.image ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={listing.image}
-                                alt=""
-                                referrerPolicy="no-referrer"
-                                onError={(e) => {
-                                  e.currentTarget.style.display = "none";
-                                  const fallback = e.currentTarget.nextElementSibling as HTMLElement | null;
-                                  if (fallback) fallback.style.display = "block";
-                                }}
-                              />
-                            ) : null}
-                            <div className="ph" style={{ display: listing.image ? "none" : "block" }} />
-                            <div>
-                              <h3>{listing.title}</h3>
-                              <div className="meta">
-                                <SourceBadge source={listing.source} />
-                                <span className="meta-place">
-                                  {listing.city || "cidade ?"}
-                                  {listing.state ? `/${listing.state}` : ""}
-                                  {listing.district ? ` · ${listing.district}` : ""}
-                                </span>
-                                {listing.distanceKm != null && <span>~{listing.distanceKm} km</span>}
-                                {listedLabel(listing.createdAt) && <span>{listedLabel(listing.createdAt)}</span>}
-                                {listing.delivery && <span>entrega</span>}
-                              </div>
-                              <div className="price">{listing.priceLabel}</div>
-                              {issues.map((note) => (
-                                <p key={note.text} className={`compat ${note.level}`}>{note.text}</p>
-                              ))}
-                              {confirmId === listing.id && (
-                                <p className="compat block">Esse anúncio parece incompatível. Clica de novo só se o vendedor confirmar.</p>
-                              )}
-                            </div>
-                            <div className="listing-actions">
-                              <button className="btn btn-blue btn-sm" onClick={() => choose(listing)}>
-                                {confirmId === listing.id ? "Confirmar" : "Escolher"}
-                              </button>
-                              <a className="btn btn-sm" href={listing.url} target="_blank" rel="noreferrer">
-                                Ver anúncio
-                              </a>
-                            </div>
-                          </article>
-                          );
-                        })}
-                      </div>
-                      <NewOffers
+                      <UnifiedResults
                         part={part.id}
+                        listings={visibleListings}
                         offers={compatibleOffers}
-                        loading={offersLoading}
-                        onChoose={(offer) => choose(offerToListing(offer))}
+                        loading={loading}
+                        offersLoading={offersLoading}
+                        sort={sort}
+                        source={source}
+                        picks={picks}
+                        confirmId={confirmId}
+                        placeLabel={place.label}
+                        onChoose={choose}
                       />
-                      </div>
                     </>
                   )}
                 </>
@@ -699,6 +631,5 @@ export default function BuildPage() {
       </div>
       <SiteFooter />
     </div>
-    </AdRails>
   );
 }
