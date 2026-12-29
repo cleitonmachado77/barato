@@ -1,12 +1,15 @@
 "use client";
 
+import { readApi } from "@/lib/readApi";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BuildSummary } from "@/components/BuildSummary";
 import { Header } from "@/components/Header";
 import { Icon } from "@/components/Icon";
 import { offerToListing } from "@/components/NewOffers";
-import { PartFigure } from "@/components/PartFigure";
+import { PartIcon } from "@/components/PartIcon";
 import { SiteFooter } from "@/components/SiteFooter";
 import { UnifiedResults } from "@/components/UnifiedResults";
+import { BUILD_SEARCH_HINT, isBuildQueryValid } from "@/lib/buildSearch";
 import { CITIES, fold, matchCities, resolveCity, toPlace } from "@/lib/cities";
 import { locateErrorMessage, locatePlace } from "@/lib/locate";
 import { PARTS } from "@/lib/parts";
@@ -19,8 +22,15 @@ type Saved = {
   place: Place;
   radiusKm: number;
   picks: Partial<Record<PartId, BuildPick>>;
+  skipped?: PartId[];
   started?: boolean;
 };
+
+// Primeira etapa ainda pendente: tudo depois dela fica bloqueado.
+function frontierOf(picks: Partial<Record<PartId, BuildPick>>, skipped: PartId[]) {
+  const index = PARTS.findIndex((part) => !picks[part.id] && !(skipped.includes(part.id) && !part.required));
+  return index === -1 ? PARTS.length : index;
+}
 
 function money(n: number) {
   return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -40,7 +50,6 @@ export default function BuildPage() {
   const [query, setQuery] = useState(PARTS[0].query);
   const [sort, setSort] = useState<SortMode>("newest");
   const [maxPrice, setMaxPrice] = useState("");
-  const [source, setSource] = useState<"all" | "facebook" | "olx">("all");
   const [loading, setLoading] = useState(false);
   const [geoLoading, setGeoLoading] = useState(false);
   const [error, setError] = useState("");
@@ -48,13 +57,16 @@ export default function BuildPage() {
   const [offers, setOffers] = useState<NewOffer[]>([]);
   const [offersLoading, setOffersLoading] = useState(false);
   const [picks, setPicks] = useState<Partial<Record<PartId, BuildPick>>>({});
+  const [skipped, setSkipped] = useState<PartId[]>([]);
+  const [blockedQuery, setBlockedQuery] = useState(false);
   const [confirmId, setConfirmId] = useState("");
+  const searchId = useRef(0);
   const cityDraftRef = useRef(cityDraft);
   const cityInputRef = useRef<HTMLInputElement>(null);
   cityDraftRef.current = cityDraft;
 
   const part = PARTS[Math.min(step, PARTS.length - 1)];
-  const visibleListings = (data?.listings || []).filter((listing) => source === "all" || listing.source === source);
+  const visibleListings = data?.listings || [];
   const cityMatches = useMemo(() => matchCities(cityDraft), [cityDraft]);
   const compatibleOffers = useMemo(
     () =>
@@ -68,7 +80,8 @@ export default function BuildPage() {
     () => Object.values(picks).reduce((sum, pick) => sum + (pick?.listing.price || 0), 0),
     [picks],
   );
-  const requiredDone = PARTS.filter((p) => p.required).every((p) => picks[p.id]);
+  const frontier = frontierOf(picks, skipped);
+  const buildDone = frontier === PARTS.length;
 
   useEffect(() => {
     try {
@@ -80,6 +93,10 @@ export default function BuildPage() {
         setCityDraft(saved.place.city);
       }
       if (saved.radiusKm) setRadiusKm(saved.radiusKm);
+      const savedSkipped = Array.isArray(saved.skipped)
+        ? saved.skipped
+        : PARTS.filter((part, index) => !part.required && !saved.picks?.[part.id] && PARTS.slice(index + 1).some((next) => saved.picks?.[next.id])).map((part) => part.id);
+      setSkipped(savedSkipped);
       if (saved.picks) {
         const refreshed = Object.fromEntries(
           Object.entries(saved.picks).map(([id, pick]) => [
@@ -88,6 +105,7 @@ export default function BuildPage() {
           ]),
         ) as Partial<Record<PartId, BuildPick>>;
         setPicks(refreshed);
+        setStep(frontierOf(refreshed, savedSkipped));
       }
       if (saved.started) setReady(true);
     } catch {
@@ -98,8 +116,8 @@ export default function BuildPage() {
 
   useEffect(() => {
     if (!hydrated) return;
-    localStorage.setItem(STORAGE, JSON.stringify({ place, radiusKm, picks, started: ready }));
-  }, [hydrated, place, radiusKm, picks, ready]);
+    localStorage.setItem(STORAGE, JSON.stringify({ place, radiusKm, picks, skipped, started: ready }));
+  }, [hydrated, place, radiusKm, picks, skipped, ready]);
 
   function queryFor(nextPart = part) {
     if (nextPart.id === "motherboard" && picks.cpu?.specs.socket) {
@@ -154,11 +172,19 @@ export default function BuildPage() {
   }
 
   async function search(nextQuery = query) {
-    setLoading(true);
-    setOffersLoading(true);
+    const id = ++searchId.current;
     setOffers([]);
     setData(null);
     setError("");
+    if (!isBuildQueryValid(part.id, nextQuery)) {
+      setBlockedQuery(true);
+      setLoading(false);
+      setOffersLoading(false);
+      return;
+    }
+    setBlockedQuery(false);
+    setLoading(true);
+    setOffersLoading(true);
     let listings: SearchResponse["listings"] = [];
     try {
       const res = await fetch("/api/listings", {
@@ -178,16 +204,18 @@ export default function BuildPage() {
           sources: ["facebook", "olx"],
         }),
       });
-      const json = await res.json();
+      const json = await readApi(res);
+      if (id !== searchId.current) return;
       if (!res.ok) throw new Error(json.error || "Busca falhou");
       const data = json as SearchResponse;
       listings = data.listings || [];
       setData(data);
     } catch (err) {
+      if (id !== searchId.current) return;
       setError(err instanceof Error ? err.message : "Busca falhou");
       setData(null);
     } finally {
-      setLoading(false);
+      if (id === searchId.current) setLoading(false);
     }
     try {
       const res = await fetch("/api/offers", {
@@ -199,19 +227,27 @@ export default function BuildPage() {
           listings: listings.map((item) => ({ title: item.title, price: item.price })),
         }),
       });
-      const json = await res.json();
+      const json = await readApi(res);
+      if (id !== searchId.current) return;
+      if (res.status === 429) setError(json.error || "Muitas buscas em pouco tempo.");
       if (!res.ok) throw new Error(json.error || "Ofertas falharam");
       setOffers((json as OffersResponse).offers || []);
     } catch {
-      setOffers([]);
+      if (id === searchId.current) setOffers([]);
     } finally {
-      setOffersLoading(false);
+      if (id === searchId.current) setOffersLoading(false);
     }
   }
 
   useEffect(() => {
-    if (!ready || step >= PARTS.length) return;
-    void search(queryFor(part));
+    if (!ready || step >= PARTS.length) {
+      searchId.current += 1;
+      if (ready) window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    const initial = queryFor(part);
+    setQuery(initial);
+    void search(initial);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, step, place.label, radiusKm]);
 
@@ -222,17 +258,23 @@ export default function BuildPage() {
       return;
     }
     setConfirmId("");
-    setPicks((prev) => ({
-      ...prev,
+    const nextPicks = {
+      ...picks,
       [part.id]: { part: part.id, listing, specs: listingSpecs(part.id, listing) },
-    }));
-    if (step < PARTS.length - 1) setStep(step + 1);
-    else setStep(PARTS.length);
+    };
+    const nextSkipped = skipped.filter((id) => id !== part.id);
+    setPicks(nextPicks);
+    setSkipped(nextSkipped);
+    setStep(frontierOf(nextPicks, nextSkipped));
   }
 
   function skip() {
-    if (step < PARTS.length - 1) setStep(step + 1);
-    else setStep(PARTS.length);
+    const nextPicks = { ...picks };
+    delete nextPicks[part.id];
+    const nextSkipped = [...new Set([...skipped, part.id])];
+    setPicks(nextPicks);
+    setSkipped(nextSkipped);
+    setStep(frontierOf(nextPicks, nextSkipped));
   }
 
   function removePick(id: PartId) {
@@ -394,22 +436,34 @@ export default function BuildPage() {
               <div className="time-steps">
                 {PARTS.map((item, index) => {
                   const pick = picks[item.id];
+                  const locked = index > frontier;
                   return (
                     <div
                       key={item.id}
-                      className={`time-item ${index === step ? "active" : ""} ${pick ? "done" : ""}`}
+                      className={`time-item ${index === step ? "active" : ""} ${pick && !locked ? "done" : ""} ${locked ? "locked" : ""}`}
+                      title={locked ? `Escolha ${PARTS[frontier]?.name} para liberar` : undefined}
                     >
-                      <button type="button" className="time-go" onClick={() => setStep(index)}>
-                        <b>{item.name}</b>
-                        <small title={pick?.listing.title}>
-                          {pick
-                            ? pick.listing.source === "new"
-                              ? pick.listing.title
-                              : pick.listing.priceLabel
-                            : "Escolher"}
-                        </small>
+                      <button
+                        type="button"
+                        className="time-go"
+                        disabled={locked}
+                        aria-label={locked ? `${item.name} bloqueado` : undefined}
+                        onClick={() => setStep(index)}
+                      >
+                        <PartIcon part={item.id} />
+                        <b>
+                          {locked ? <Icon name="lock" /> : null}
+                          {item.name}
+                        </b>
+                        {pick ? (
+                          <small title={pick.listing.title}>
+                            {pick.listing.source === "new" ? pick.listing.title : pick.listing.priceLabel}
+                          </small>
+                        ) : skipped.includes(item.id) ? (
+                          <small>Pulado</small>
+                        ) : null}
                       </button>
-                      {pick ? (
+                      {pick && !locked ? (
                         <button
                           type="button"
                           className="time-remove"
@@ -422,9 +476,22 @@ export default function BuildPage() {
                     </div>
                   );
                 })}
-                <div className={`time-item ${step === PARTS.length ? "active" : ""}`}>
-                  <button type="button" className="time-go" onClick={() => setStep(PARTS.length)}>
-                    <b>PC pronto</b>
+                <div
+                  className={`time-item ${step === PARTS.length ? "active" : ""} ${buildDone ? "" : "locked"}`}
+                  title={buildDone ? undefined : "Escolha as peças anteriores para ver o resumo"}
+                >
+                  <button
+                    type="button"
+                    className="time-go"
+                    disabled={!buildDone}
+                    aria-label={buildDone ? undefined : "PC pronto bloqueado"}
+                    onClick={() => setStep(PARTS.length)}
+                  >
+                    <PartIcon part="pc" />
+                    <b>
+                      {buildDone ? null : <Icon name="lock" />}
+                      PC pronto
+                    </b>
                     <small>Resumo</small>
                   </button>
                 </div>
@@ -442,7 +509,14 @@ export default function BuildPage() {
                     ))}
                 </div>
                 <div className="time-build-actions">
-                  <button className="btn btn-blue btn-sm" type="button" onClick={() => setStep(PARTS.length)}>
+                  <button
+                    className="btn btn-blue btn-sm"
+                    type="button"
+                    disabled={!buildDone}
+                    title={buildDone ? undefined : "Escolha todas as peças para ver a build"}
+                    onClick={() => setStep(PARTS.length)}
+                  >
+                    {buildDone ? null : <Icon name="lock" />}
                     Ver build
                   </button>
                   <button
@@ -450,6 +524,11 @@ export default function BuildPage() {
                     type="button"
                     onClick={() => {
                       setPicks({});
+                      setSkipped([]);
+                      if (step === 0) {
+                        setQuery(PARTS[0].query);
+                        void search(PARTS[0].query);
+                      }
                       setStep(0);
                     }}
                   >
@@ -465,7 +544,6 @@ export default function BuildPage() {
         {!ready ? (
           <div className="empty">
             <div className="panel-kicker">Montagem</div>
-            <PartFigure part="cpu" alt="Processador" size={92} />
             <p>
               Escolhe a cidade e clica em <b>Montar PC</b>.
             </p>
@@ -501,30 +579,6 @@ export default function BuildPage() {
                     )}
                   </div>
 
-                  <div className="chips">
-                    {part.hints.map((hint) => (
-                      <button
-                        key={hint}
-                        className={`chip ${query === hint ? "on" : ""}`}
-                        onClick={() => {
-                          setQuery(hint);
-                          void search(hint);
-                        }}
-                      >
-                        {hint}
-                      </button>
-                    ))}
-                    <button className={`chip ${source === "all" ? "on" : ""}`} onClick={() => setSource("all")}>
-                      Tudo
-                    </button>
-                    <button className={`chip ${source === "facebook" ? "on" : ""}`} onClick={() => setSource("facebook")}>
-                      Marketplace
-                    </button>
-                    <button className={`chip ${source === "olx" ? "on" : ""}`} onClick={() => setSource("olx")}>
-                      OLX
-                    </button>
-                  </div>
-
                   <form
                     className="filters"
                     onSubmit={(e) => {
@@ -533,8 +587,12 @@ export default function BuildPage() {
                     }}
                   >
                     <label className="field">
-                      <span>Busca</span>
-                      <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar peça" />
+                      <span>Buscar {part.name.toLowerCase()}</span>
+                      <input
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        placeholder={`Ex.: ${part.hints[0]}`}
+                      />
                     </label>
                     <label className="field">
                       <span>Preço máx.</span>
@@ -561,10 +619,16 @@ export default function BuildPage() {
                   </form>
 
                   {error && <div className="empty">{error}</div>}
+                  {blockedQuery && (
+                    <div className="empty build-blocked" role="status">
+                      <b>Nenhum resultado para essa busca</b>
+                      <p>{BUILD_SEARCH_HINT[part.id]}</p>
+                    </div>
+                  )}
                   {(loading || data || compatibleOffers.length > 0 || offersLoading) && (
                     <>
                       <p className="muted results-meta">
-                        {loading ? "Buscando..." : `${visibleListings.length} usadas · ${compatibleOffers.length} novas no mesmo quadro`}
+                        {loading || offersLoading ? "Buscando..." : `${visibleListings.length} usadas · ${compatibleOffers.length} novas no mesmo quadro`}
                         {data && !data.sources.facebook.ok ? " · Marketplace falhou" : ""}
                         {data && !data.sources.olx.ok ? " · OLX falhou" : ""}
                       </p>
@@ -575,7 +639,7 @@ export default function BuildPage() {
                         loading={loading}
                         offersLoading={offersLoading}
                         sort={sort}
-                        source={source}
+                        source="all"
                         picks={picks}
                         confirmId={confirmId}
                         placeLabel={place.label}
@@ -585,45 +649,7 @@ export default function BuildPage() {
                   )}
                 </>
               ) : (
-                <>
-                  <div className="panel-kicker">Resumo</div>
-                  <h1>Sua build</h1>
-                  {notes.filter((note) => note.level !== "ok").map((note) => (
-                    <p key={note.text} className={`note ${note.level}`}>{note.text}</p>
-                  ))}
-                  <div className="final-grid">
-                    {PARTS.map((item) => {
-                      const pick = picks[item.id];
-                      return (
-                        <article className="card final-card" key={item.id}>
-                          <PartFigure part={item.id} alt={item.name} size={72} />
-                          <div>
-                          <div className="step-num">{item.name}</div>
-                          {pick ? (
-                            <>
-                              <h3>{pick.listing.title}</h3>
-                              <p className="price">{pick.listing.priceLabel}</p>
-                              <p className="muted">
-                                {pick.listing.city} · {pick.listing.source === "facebook" ? "Marketplace" : pick.listing.source === "new" ? "Loja nova" : "OLX"}
-                              </p>
-                              <a
-                                className="btn btn-sm"
-                                href={pick.listing.url}
-                                target="_blank"
-                                rel={pick.listing.source === "new" ? "noreferrer sponsored" : "noreferrer"}
-                              >
-                                {pick.listing.source === "new" ? "Abrir loja" : "Abrir anúncio"}
-                              </a>
-                            </>
-                          ) : (
-                            <p className="muted">{item.required ? "Faltou essa peça." : "Você pulou."}</p>
-                          )}
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                </>
+                <BuildSummary picks={picks} notes={notes} total={total} onEdit={setStep} />
               )}
             </section>
           </div>

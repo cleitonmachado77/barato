@@ -92,7 +92,8 @@ export interface NewOffer {
 export interface OffersResponse {
   offers: NewOffer[];
   query: string;
-  part: PartId;
+  part: PartId | null;
+  correctedQuery?: string;
 }
 
 export interface Specs {

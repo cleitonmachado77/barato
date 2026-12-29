@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { PartFigure } from "@/components/PartFigure";
-import type { NewOffer, PartId, StoreId } from "@/lib/types";
+import type { NewOffer, PartId, StoreId, StoreLink } from "@/lib/types";
 
 const STORE_LOGO: Record<StoreId, string> = {
   kabum: "/stores/kabum.svg",
@@ -15,10 +15,8 @@ const STORE_LOGO: Record<StoreId, string> = {
 
 const STORES: Array<{ id: StoreId; name: string }> = [
   { id: "kabum", name: "KaBuM" },
-  { id: "pichau", name: "Pichau" },
-  { id: "terabyte", name: "Terabyte" },
-  { id: "amazon", name: "Amazon" },
   { id: "mercadolivre", name: "Mercado Livre" },
+  { id: "amazon", name: "Amazon" },
   { id: "shopee", name: "Shopee" },
 ];
 
@@ -33,11 +31,11 @@ function offerPrice(offer: NewOffer, store: "all" | StoreId) {
   return offer.stores.find((item) => item.id === store)?.price ?? null;
 }
 
-export function offerToListing(offer: NewOffer) {
+export function offerToListing(offer: NewOffer, chosen?: StoreLink) {
   const priced = [...offer.stores].filter((store) => store.price != null).sort((a, b) => (a.price || 0) - (b.price || 0));
-  const primary = priced[0] || offer.stores[0];
+  const primary = chosen || priced[0] || offer.stores[0];
   return {
-    id: offer.id,
+    id: chosen ? `${offer.id}:${chosen.id}` : offer.id,
     source: "new" as const,
     title: offer.title,
     price: primary?.price ?? offer.price,
@@ -117,7 +115,7 @@ export function NewOffers({
           const cheaper = price != null && offer.usedPrice != null && price < offer.usedPrice;
           const stores =
             store === "all"
-              ? [...offer.stores].sort((a, b) => {
+              ? [...offer.stores].filter((item) => item.price != null).sort((a, b) => {
                   if (a.price == null && b.price == null) return 0;
                   if (a.price == null) return 1;
                   if (b.price == null) return -1;

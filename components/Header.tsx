@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useEffect, useState } from "react";
 import { PART_PAGES } from "@/lib/partPages";
-import { guessPartFromQuery, PARTS } from "@/lib/parts";
+import { PARTS } from "@/lib/parts";
 import { Icon } from "./Icon";
 import { Logo } from "./Logo";
 
@@ -27,8 +27,7 @@ function HeaderSearch() {
       router.push("/pecas");
       return;
     }
-    const peca = guessPartFromQuery(q);
-    router.push(`/pecas?q=${encodeURIComponent(q)}&peca=${peca}`);
+    router.push(`/pecas?q=${encodeURIComponent(q)}`);
   }
 
   return (
@@ -124,8 +123,8 @@ export function Header() {
             >
               <Icon name="menu" />
               <span>
-                <small>Acesse todas as</small>
-                Departamentos
+                <small>Acesse todos os</small>
+                Componentes
               </span>
               <Icon name="chevron" />
             </button>

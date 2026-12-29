@@ -41,7 +41,7 @@ export async function locatePlace(): Promise<Place> {
   }
 
   const res = await fetch(`/api/geo?lat=${position.coords.latitude}&lng=${position.coords.longitude}`);
-  const json = (await res.json()) as Place & { error?: string };
+  const json = ((await res.json().catch(() => null)) || {}) as Place & { error?: string };
   if (!res.ok || !json.city) {
     throw new Error(json.error || "Não rolou ler sua cidade agora.");
   }

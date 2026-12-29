@@ -1,3 +1,4 @@
+import { isStoreUrl } from "./safeUrl";
 import type { StoreId, StoreLink } from "./types";
 
 export const STORES: Array<{ id: StoreId; name: string }> = [
@@ -9,6 +10,15 @@ export const STORES: Array<{ id: StoreId; name: string }> = [
   { id: "shopee", name: "Shopee" },
 ];
 
+// Nas buscas entram só as lojas com afiliado ativo. Pichau e Terabyte
+// voltam para esta lista quando os códigos chegarem.
+export const SEARCH_STORES: Array<{ id: StoreId; name: string }> = [
+  { id: "kabum", name: "KaBuM" },
+  { id: "mercadolivre", name: "Mercado Livre" },
+  { id: "amazon", name: "Amazon" },
+  { id: "shopee", name: "Shopee" },
+];
+
 function slug(query: string) {
   return query
     .normalize("NFD")
@@ -16,6 +26,12 @@ function slug(query: string) {
     .trim()
     .replace(/\s+/g, "-")
     .toLowerCase();
+}
+
+function withParams(dest: string, params: Record<string, string>) {
+  const url = new URL(dest);
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  return url.toString();
 }
 
 function wrapKabum(dest: string) {
@@ -31,36 +47,31 @@ function wrapKabum(dest: string) {
 function wrapPichau(dest: string) {
   const code = process.env.PICHAU_AFFILIATE_CODE;
   if (!code) return { url: dest, affiliate: false };
-  const join = dest.includes("?") ? "&" : "?";
-  return { url: `${dest}${join}ref=${encodeURIComponent(code)}`, affiliate: true };
+  return { url: withParams(dest, { ref: code }), affiliate: true };
 }
 
 function wrapTerabyte(dest: string) {
   const code = process.env.TERABYTE_PARTNER_CODE;
   if (!code) return { url: dest, affiliate: false };
-  const join = dest.includes("?") ? "&" : "?";
-  return { url: `${dest}${join}p=${encodeURIComponent(code)}`, affiliate: true };
+  return { url: withParams(dest, { p: code }), affiliate: true };
 }
 
 function wrapAmazon(dest: string) {
   const tag = process.env.AMAZON_ASSOCIATE_TAG;
   if (!tag) return { url: dest, affiliate: false };
-  const join = dest.includes("?") ? "&" : "?";
-  return { url: `${dest}${join}tag=${encodeURIComponent(tag)}`, affiliate: true };
+  return { url: withParams(dest, { tag }), affiliate: true };
 }
 
 function wrapMercadoLivre(dest: string) {
   const word = process.env.MERCADOLIVRE_AFFILIATE_WORD;
   const matt = process.env.MERCADOLIVRE_AFFILIATE_MATT;
   if (!word || !matt) return { url: dest, affiliate: false };
-  const join = dest.includes("?") ? "&" : "?";
-  return {
-    url: `${dest}${join}matt_word=${encodeURIComponent(word)}&matt_tool=${encodeURIComponent(matt)}`,
-    affiliate: true,
-  };
+  return { url: withParams(dest, { matt_word: word, matt_tool: matt }), affiliate: true };
 }
 
 function wrapShopee(dest: string) {
+  // O offerLink da API oficial já é um link curto com o afiliado embutido.
+  if (new URL(dest).hostname === "s.shopee.com.br") return { url: dest, affiliate: true };
   const id = process.env.SHOPEE_AFFILIATE_ID;
   if (!id) return { url: dest, affiliate: false };
   return {
@@ -75,10 +86,11 @@ export function storeDest(id: StoreId, query: string) {
   if (id === "terabyte") return `https://www.terabyteshop.com.br/busca?str=${encodeURIComponent(query)}`;
   if (id === "amazon") return `https://www.amazon.com.br/s?k=${encodeURIComponent(query)}`;
   if (id === "shopee") return `https://shopee.com.br/search?keyword=${encodeURIComponent(query)}`;
-  return `https://lista.mercadolivre.com.br/${slug(query)}`;
+  return `https://lista.mercadolivre.com.br/${encodeURIComponent(slug(query))}`;
 }
 
 export function wrapStoreUrl(id: StoreId, dest: string) {
+  if (!isStoreUrl(id, dest)) dest = storeDest(id, "");
   if (id === "kabum") return wrapKabum(dest);
   if (id === "pichau") return wrapPichau(dest);
   if (id === "terabyte") return wrapTerabyte(dest);
@@ -89,7 +101,7 @@ export function wrapStoreUrl(id: StoreId, dest: string) {
 
 export function storeLink(id: StoreId, query: string, dest?: string): StoreLink {
   const store = STORES.find((item) => item.id === id)!;
-  const built = wrapStoreUrl(id, dest || storeDest(id, query));
+  const built = wrapStoreUrl(id, dest && isStoreUrl(id, dest) ? dest : storeDest(id, query));
   return { id, name: store.name, url: built.url, affiliate: built.affiliate };
 }
 

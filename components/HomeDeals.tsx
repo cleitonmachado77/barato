@@ -23,7 +23,7 @@ export async function HomeDeals() {
 
   return (
     <>
-      <p className="home-lead">Peças novas nas lojas, com promoções em destaque.</p>
+      <p className="home-lead">Promoções em destaque</p>
       <div className="deal-grid">
         {deals.map((deal) => (
           <a
@@ -36,7 +36,7 @@ export async function HomeDeals() {
             {deal.discountPct >= 5 ? <em className="deal-badge">-{deal.discountPct}%</em> : null}
             {deal.image ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={deal.image} alt="" />
+              <img src={deal.image} alt="" referrerPolicy="no-referrer" />
             ) : (
               <span className="deal-photo-ph" />
             )}

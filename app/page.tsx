@@ -19,13 +19,13 @@ const TILES = [
     tone: "navy",
     kicker: "Lojas",
     title: "Preço novo",
-    text: "Compare com KaBuM, Pichau e outras",
+    text: "Compare KaBuM, Amazon, Mercado Livre e Shopee",
   },
   {
     href: "/pecas/processador",
     tone: "gray",
     kicker: "Catálogo",
-    title: "Por departamento",
+    title: "Por componente",
     text: "Processador, placa-mãe, RAM e mais",
   },
   {
@@ -45,11 +45,11 @@ export default function HomePage() {
         <section className="hero-banner">
           <div className="wrap hero-banner-inner">
             <div>
-              <p className="kicker">Ofertas perto de você</p>
-              <h1>Monte seu PC com peças da sua região</h1>
+              <p className="kicker">Ofertas</p>
+              <h1>Monte seu PC com peças novas e usadas pelo melhor preço</h1>
               <p>
-                Busque processador, placa de vídeo e o restante do setup no Marketplace e na OLX.
-                O BaratoHoje mostra o anúncio e o valor da mesma peça nas lojas.
+                Compare preços de processadores, placas de vídeo, placas-mãe e SSDs. O BaratoHoje
+                reúne ofertas de peças usadas e novas para você economizar.
               </p>
               <div className="hero-actions">
                 <Link className="btn btn-yellow" href="/montar-pc">
@@ -72,7 +72,7 @@ export default function HomePage() {
         </section>
 
         <section className="wrap home-block">
-          <h2>Departamentos</h2>
+          <h2>Componentes</h2>
           <div className="dept-grid">
             {PART_PAGES.map((page) => {
               const part = PARTS.find((item) => item.id === page.id);

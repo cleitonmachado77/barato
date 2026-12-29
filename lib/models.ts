@@ -47,17 +47,25 @@ function cpuKey(title: string): ProductKey | null {
   return null;
 }
 
+function gpuModel(raw: string) {
+  // "RTX5060" e "RTX 5060" são o mesmo produto: normaliza o espaçamento.
+  return raw
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(rtx|gtx|rx)\s*(\d)/, "$1 $2");
+}
+
 function gpuKey(title: string): ProductKey | null {
   const t = fold(title);
   const nvidia = t.match(/\b((?:rtx|gtx)\s*\d{3,4}\s*(?:ti)?\s*(?:super)?)/);
   if (nvidia) {
-    const model = nvidia[1].replace(/\s+/g, " ").trim();
-    const label = model.toUpperCase().replace("RTX", "RTX").replace(/\s+/g, " ");
+    const model = gpuModel(nvidia[1]);
+    const label = model.toUpperCase().replace(/\s+/g, " ");
     return { key: `gpu:${model.replace(/\s+/g, "-")}`, label, query: label };
   }
   const amd = t.match(/\b(rx\s*\d{3,4}\s*(?:xtx|xt|gre)?)/);
   if (amd) {
-    const model = amd[1].replace(/\s+/g, " ").trim();
+    const model = gpuModel(amd[1]);
     const label = model.toUpperCase();
     return { key: `gpu:${model.replace(/\s+/g, "-")}`, label, query: label };
   }
@@ -97,7 +105,14 @@ function storageKey(title: string): ProductKey | null {
   const t = fold(title);
   const cap = t.match(/(\d+(?:[.,]\d+)?)\s*(tb|gb)/);
   if (!cap) return null;
-  const size = `${cap[1].replace(",", ".")}${cap[2]}`.toUpperCase();
+  // 1024GB/1000GB e 1TB são o mesmo produto.
+  const gbValue = cap[2] === "gb" ? Number(cap[1].replace(",", ".")) : null;
+  const size =
+    gbValue === 1024 || gbValue === 1000
+      ? "1TB"
+      : gbValue === 2048 || gbValue === 2000
+        ? "2TB"
+        : `${cap[1].replace(",", ".")}${cap[2]}`.toUpperCase();
   if (/nvme|m\.2/.test(t)) {
     const label = `SSD NVMe ${size}`;
     return { key: `storage:nvme-${size.toLowerCase()}`, label, query: label };
@@ -177,8 +192,18 @@ function looksLikePart(part: PartId, title: string) {
 
 export function sameProduct(part: PartId, title: string, key: string) {
   if (COMBO.test(title)) return false;
-  if (/(open\s*box|usado|seminovo|recondicionado)/i.test(title)) return false;
+  if (/(open\s*box|usad[oa]s?|seminov[oa]s?|recondicionad[oa]s?)/i.test(title)) return false;
   if (!looksLikePart(part, title)) return false;
   if (!isRelevant(part, title)) return false;
   return extractProduct(part, title)?.key === key;
+}
+
+// Para descoberta em catálogo: resolve o título para o produto canônico
+// ou devolve null (usado, combo, acessório ou fora da categoria).
+export function catalogProduct(part: PartId, title: string): ProductKey | null {
+  if (COMBO.test(title) && part !== "case") return null;
+  if (/(open\s*box|usad[oa]s?|seminov[oa]s?|recondicionad[oa]s?)/i.test(title)) return null;
+  if (!looksLikePart(part, title)) return null;
+  if (!isRelevant(part, title)) return null;
+  return extractProduct(part, title);
 }

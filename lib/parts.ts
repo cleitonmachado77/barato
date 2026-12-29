@@ -22,7 +22,7 @@ export const PARTS: PartDef[] = [
     query: "processador ryzen",
     hints: ["Ryzen 5 5600", "i5 12400", "Ryzen 7 5700X", "processador intel"],
     match: /(processador|ryzen|core\s*i[3579]|intel\s*i[3579]|athlon|xeon)/i,
-    reject: /(notebook|ultrabook|laptop|note\b|placa.?m[aã]e|kit\b|pc\b|computador|setup\s*gamer|desktop|cooler|fonte|\+\s*(rx|gtx|rtx)|gabinete)/i,
+    reject: /(notebook|ultrabook|laptop|note\b|placa.?m[aã]e|kit\b|pc\b|computador|setup\s*gamer|desktop\s*(gamer|completo|montado)|cooler|fonte|\+\s*(rx|gtx|rtx)|gabinete)/i,
   },
   {
     id: "motherboard",

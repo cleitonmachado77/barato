@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { guardRequest } from "@/lib/apiGuard";
 import { findCity, haversineKm, nearestCity, toPlace } from "@/lib/cities";
 
 export async function GET(req: NextRequest) {
+  const blocked = guardRequest(req, "geo");
+  if (blocked) return blocked;
   const lat = Number(req.nextUrl.searchParams.get("lat"));
   const lng = Number(req.nextUrl.searchParams.get("lng"));
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
     return NextResponse.json({ error: "Coordenadas inválidas" }, { status: 400 });
   }
 

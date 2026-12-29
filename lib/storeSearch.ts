@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { cacheGet, cacheSet } from "./cache";
-import { extractProduct, fold, sameProduct } from "./models";
+import { catalogProduct, extractProduct, fold, sameProduct, type ProductKey } from "./models";
+import { matchesQuery } from "./queryMatch";
+import { isStoreUrl, safeImage } from "./safeUrl";
 import type { PartId, StoreId } from "./types";
 
 const UA =
@@ -11,6 +14,7 @@ export interface StoreHit {
   price: number;
   url: string;
   image: string | null;
+  thumb?: string | null;
 }
 
 const inflight = new Map<string, Promise<string | null>>();
@@ -116,7 +120,7 @@ function cleanUrl(raw: string) {
   try {
     const url = new URL(raw);
     for (const key of [...url.searchParams.keys()]) {
-      if (/^(matt_|utm_|msclkid|spm|xptdk|uls_trackid|gclid|fbclid)/i.test(key)) url.searchParams.delete(key);
+      if (/^(matt_|utm_|msclkid|spm|xptdk|uls_trackid|gclid|fbclid|tag$|linkCode$|linkId$)/i.test(key)) url.searchParams.delete(key);
     }
     url.hash = "";
     return url.toString();
@@ -135,51 +139,90 @@ function slugTitle(url: string) {
   }
 }
 
-async function searchKabum(query: string): Promise<{ ok: boolean; hits: StoreHit[] }> {
-  const hits: StoreHit[] = [];
-  let ok = true;
-  for (let page = 1; page <= 4; page++) {
-    const fetched = await fetchJson(
-      "https://servicespub.prod.api.aws.grupokabum.com.br/catalog/v2/products?query=" +
-        encodeURIComponent(query) +
-        `&page_size=20&page_number=${page}`,
-    );
-    if (!fetched.ok) {
-      ok = false;
-      break;
-    }
-    const data = fetched.data as {
-      data?: Array<{
-        id: number;
-        attributes?: {
-          title?: string;
-          price?: number;
-          price_with_discount?: number;
-          available?: boolean;
-          is_openbox?: boolean;
-          product_link?: string;
-          photos?: { m?: string[]; g?: string[] };
-        };
-      }>;
-      meta?: { total_pages_count?: number };
+interface KabumItem {
+  id: number;
+  attributes?: {
+    menu?: string;
+    title?: string;
+    price?: number;
+    price_with_discount?: number;
+    available?: boolean;
+    is_openbox?: boolean;
+    is_pre_order?: boolean;
+    product_link?: string;
+    photos?: { m?: string[]; g?: string[] };
+    offer?: {
+      starts_at?: number;
+      ends_at?: number;
+      quantity_available?: number;
+      price?: number;
+      price_with_discount?: number;
+      is_logged_user_exclusive?: boolean;
     } | null;
-    if (!data?.data?.length) break;
-    for (const item of data.data) {
-      const attr = item.attributes;
-      if (!attr?.title || attr.is_openbox || attr.available === false) continue;
-      const price = moneyPrice(attr.price_with_discount) || moneyPrice(attr.price);
-      if (!price) continue;
-      hits.push({
-        store: "kabum",
-        title: attr.title,
-        price,
-        url: `https://www.kabum.com.br/produto/${item.id}/${attr.product_link || ""}`,
-        image: attr.photos?.m?.[0] || attr.photos?.g?.[0] || null,
-      });
-    }
-    if (page >= (data.meta?.total_pages_count || 1)) break;
-  }
-  return { ok, hits };
+  };
+}
+
+type KabumHit = StoreHit & { menu: string; oldPrice: number | null };
+
+function kabumHit(item: KabumItem): KabumHit | null {
+  const attr = item.attributes;
+  if (!attr?.title || attr.is_openbox || attr.is_pre_order || attr.available === false) return null;
+  const regular = moneyPrice(attr.price_with_discount) || moneyPrice(attr.price);
+  if (!regular) return null;
+  const offer = attr.offer;
+  const now = Date.now() / 1000;
+  const live =
+    offer &&
+    !offer.is_logged_user_exclusive &&
+    offer.quantity_available !== 0 &&
+    !(offer.starts_at && offer.starts_at > now) &&
+    !(offer.ends_at && offer.ends_at < now);
+  const promo = live ? moneyPrice(offer.price_with_discount) || moneyPrice(offer.price) : null;
+  const discounted = promo != null && promo < regular;
+  return {
+    store: "kabum",
+    title: decodeHtml(attr.title),
+    price: discounted ? promo : regular,
+    oldPrice: discounted ? regular : null,
+    url: `https://www.kabum.com.br/produto/${item.id}/${attr.product_link || ""}`,
+    image: attr.photos?.g?.[0] || attr.photos?.m?.[0] || null,
+    menu: fold(attr.menu || ""),
+  };
+}
+
+async function fetchKabum(url: string): Promise<{ ok: boolean; hits: KabumHit[] }> {
+  const key = `kabum:${url}`;
+  const cached = cacheGet<KabumHit[]>(key);
+  if (cached) return { ok: true, hits: cached };
+  const fetched = await fetchJson(url, 8000);
+  if (!fetched.ok) return { ok: false, hits: [] };
+  const data = fetched.data as { data?: KabumItem[] } | null;
+  const hits = (data?.data || []).map(kabumHit).filter((hit): hit is KabumHit => Boolean(hit));
+  if (hits.length) cacheSet(key, hits, 10 * 60 * 1000);
+  return { ok: true, hits };
+}
+
+const KABUM_MENU: Record<PartId, RegExp> = {
+  cpu: /processador/,
+  motherboard: /placas?[\s-]*mae/,
+  ram: /memoria/,
+  gpu: /placa de video/,
+  storage: /ssd|disco|hard disk|armazenamento/,
+  psu: /fonte/,
+  case: /gabinete/,
+  cooler: /cooler|refrigera/,
+};
+
+async function searchKabum(query: string, part?: PartId): Promise<{ ok: boolean; hits: StoreHit[] }> {
+  const result = await fetchKabum(
+    "https://servicespub.prod.api.aws.grupokabum.com.br/catalog/v2/products?query=" +
+      encodeURIComponent(query) +
+      "&page_size=100&page_number=1",
+  );
+  const hits = result.hits
+    .filter((hit) => !part || ((!hit.menu || KABUM_MENU[part].test(hit.menu)) && !/\s\+\s/.test(hit.title)))
+    .map(({ menu: _menu, oldPrice: _old, ...hit }) => hit);
+  return { ok: result.ok, hits };
 }
 
 async function searchTerabyte(query: string): Promise<{ ok: boolean; hits: StoreHit[] }> {
@@ -286,9 +329,7 @@ function storeFromOffer(seller: string, dest: string): StoreId | null {
   return null;
 }
 
-async function searchBingShopping(query: string): Promise<{ ok: boolean; hits: StoreHit[] }> {
-  const html = await fetchText("https://www.bing.com/shop?q=" + encodeURIComponent(query) + "&cc=BR&setlang=pt-BR&mkt=pt-BR");
-  if (!html) return { ok: false, hits: [] };
+function parseBingShopping(html: string): StoreHit[] {
   const hits: StoreHit[] = [];
   for (const card of html.split('class="br-gOffCard').slice(1)) {
     const title = decodeHtml(card.match(/title="([^"]+)"/)?.[1] || "");
@@ -297,10 +338,47 @@ async function searchBingShopping(query: string): Promise<{ ok: boolean; hits: S
     const href = card.match(/href="(https:\/\/www\.bing\.com\/aclick[^"]+)"/)?.[1] || "";
     const dest = href ? decodeBingTarget(href) : null;
     const store = dest ? storeFromOffer(seller, dest) : null;
-    if (!title || !price || !dest || !store) continue;
-    hits.push({ store, title, price, url: cleanUrl(dest), image: null });
+    if (!title || !price || !dest || !store || !isStoreUrl(store, dest)) continue;
+    const thumb = card.match(/https:\/\/th\.bing\.com\/th[^"\s]+/)?.[0];
+    hits.push({
+      store,
+      title,
+      price,
+      url: cleanUrl(dest),
+      image: null,
+      thumb: thumb ? thumb.replace(/&amp;/g, "&").replace(/w=180&h=180/, "w=400&h=400") : null,
+    });
   }
-  return { ok: html.includes("br-gOffCard") || html.includes("br-price"), hits };
+  return hits;
+}
+
+async function searchBingShopping(query: string): Promise<{ ok: boolean; hits: StoreHit[] }> {
+  const url = "https://www.bing.com/shop?q=" + encodeURIComponent(query) + "&cc=BR&setlang=pt-BR&mkt=pt-BR";
+  const html = await fetchText(url);
+  const hits = html ? parseBingShopping(html) : [];
+  let ok = Boolean(html && (html.includes("br-gOffCard") || html.includes("br-price")));
+
+  // Datacenter IPs often get a Bing page without shopping cards (notably no
+  // Mercado Livre sellers). Retrying as a real Chrome browser usually
+  // brings the cards back, so use it whenever a store is missing.
+  const mergeImpersonated = async (cacheSalt: string) => {
+    const impersonated = await fetchText(url, true, 20000, cacheSalt);
+    if (!impersonated) return;
+    ok = ok || impersonated.includes("br-gOffCard") || impersonated.includes("br-price");
+    const extra = parseBingShopping(impersonated);
+    const seen = new Set(hits.map((hit) => `${hit.store}:${hit.url}`));
+    for (const hit of extra) {
+      const key = `${hit.store}:${hit.url}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      hits.push(hit);
+    }
+  };
+  if (!hits.some((hit) => hit.store === "mercadolivre")) await mergeImpersonated("");
+  // O Bing às vezes entrega a página sem o vendedor Mercado Livre; uma
+  // segunda passada com cache separado costuma trazer o card com preço.
+  if (!hits.some((hit) => hit.store === "mercadolivre")) await mergeImpersonated("ml-retry");
+  return { ok, hits };
 }
 
 async function pichauSitemap() {
@@ -523,7 +601,218 @@ async function fetchShopeePage(url: string) {
   return null;
 }
 
+interface ShopeeApiNode {
+  itemId?: number | string;
+  productName?: string;
+  priceMin?: string | number;
+  priceMax?: string | number;
+  offerLink?: string;
+  productLink?: string;
+  imageUrl?: string;
+  priceDiscountRate?: number;
+  ratingStar?: string | number;
+  sales?: number;
+}
+
+function shopeeApiEnabled() {
+  return Boolean((process.env.SHOPEE_API_APP_ID || process.env.SHOPEE_AFFILIATE_ID) && process.env.SHOPEE_API_SECRET);
+}
+
+const shopeeInflight = new Map<string, Promise<ShopeeApiNode[] | null>>();
+const SHOPEE_MAX_ACTIVE = 8;
+let shopeeActive = 0;
+const shopeeQueue: Array<() => void> = [];
+
+async function withShopeeSlot<T>(job: () => Promise<T>) {
+  if (shopeeActive >= SHOPEE_MAX_ACTIVE) await new Promise<void>((resolve) => shopeeQueue.push(resolve));
+  else shopeeActive++;
+  try {
+    return await job();
+  } finally {
+    const next = shopeeQueue.shift();
+    if (next) next();
+    else shopeeActive--;
+  }
+}
+
+async function shopeeApiCall(body: string, signal: AbortSignal): Promise<ShopeeApiNode[]> {
+  const appId = process.env.SHOPEE_API_APP_ID || process.env.SHOPEE_AFFILIATE_ID;
+  const secret = process.env.SHOPEE_API_SECRET;
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signature = createHash("sha256").update(`${appId}${timestamp}${body}${secret}`).digest("hex");
+  const res = await fetch("https://open-api.affiliate.shopee.com.br/graphql", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `SHA256 Credential=${appId}, Timestamp=${timestamp}, Signature=${signature}`,
+    },
+    body,
+    signal,
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Shopee ${res.status}`);
+  const data = (await res.json()) as { data?: { productOfferV2?: { nodes?: ShopeeApiNode[] } } } | null;
+  const nodes = data?.data?.productOfferV2?.nodes;
+  if (!Array.isArray(nodes)) throw new Error("Shopee sem resposta");
+  return nodes
+    .filter((node) => node && isStoreUrl("shopee", node.offerLink || node.productLink))
+    .map((node) => ({ ...node, imageUrl: safeImage(node.imageUrl) || undefined }));
+}
+
+function shopeeApiSearch(keyword: string, page: number, extraFields = "", sortType = 1): Promise<ShopeeApiNode[] | null> {
+  if (!shopeeApiEnabled()) return Promise.resolve(null);
+  const clean = fold(keyword).replace(/\s+/g, " ").trim();
+  const cacheKey = `shopee-api:${clean}:${page}:${sortType}:${extraFields}`;
+  const cached = cacheGet<ShopeeApiNode[]>(cacheKey);
+  if (cached) return Promise.resolve(cached);
+  const pending = shopeeInflight.get(cacheKey);
+  if (pending) return pending;
+
+  if (shopeeQueue.length >= 80) return Promise.resolve(null);
+  const escaped = JSON.stringify(clean.slice(0, 160));
+  const bodyFor = (sort: number, limit: number) =>
+    JSON.stringify({
+      query:
+        `{ productOfferV2(keyword: ${escaped}, sortType: ${sort}, page: ${page}, limit: ${limit}) ` +
+        `{ nodes { itemId productName priceMin priceMax offerLink productLink imageUrl ${extraFields} } } }`,
+    });
+
+  const job = withShopeeSlot(async () => {
+    // A API responde "10000 System Error" de forma aleatória e imediata.
+    // Disparar variações juntas e aceitar a primeira que responder evita
+    // esperar várias tentativas em fila.
+    const sorts = [sortType, ...[1, 2, 3].filter((sort) => sort !== sortType)].slice(0, 3);
+    const deadline = Date.now() + 9000;
+    for (let round = 0; round < 3 && Date.now() < deadline; round++) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), Math.max(1000, deadline - Date.now()));
+      try {
+        const nodes = await Promise.any(sorts.map((sort) => shopeeApiCall(bodyFor(sort, round === 1 ? 40 : 30), ctrl.signal)));
+        cacheSet(cacheKey, nodes);
+        return nodes;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      } finally {
+        clearTimeout(timer);
+        ctrl.abort();
+      }
+    }
+    return null;
+  }).finally(() => shopeeInflight.delete(cacheKey));
+  shopeeInflight.set(cacheKey, job);
+  return job;
+}
+
+function shopeeApiKeywords(part: PartId, query: string) {
+  const base = query.trim();
+  const prefixes: Partial<Record<PartId, string>> = {
+    cpu: "processador",
+    gpu: "placa de video",
+    motherboard: "placa mae",
+    ram: "memoria ram",
+    storage: "ssd",
+    psu: "fonte",
+    case: "gabinete",
+    cooler: "cooler",
+  };
+  const prefix = prefixes[part];
+  const keywords: string[] = [];
+  // A API rejeita buscas de uma palavra só (erro 10000), então consultas
+  // curtas como "B550" ganham o nome do componente na frente.
+  const folded = fold(base);
+  if (prefix && !folded.includes(fold(prefix)) && !folded.startsWith(fold(prefix).split(" ")[0])) keywords.push(`${prefix} ${base}`);
+  if (/\s/.test(base)) keywords.push(base);
+  // A instabilidade da API varia conforme o termo; uma variação a mais
+  // (marca na frente) aumenta a chance de alguma busca responder.
+  if (part === "cpu" && /ryzen/i.test(base) && !/amd/i.test(base)) keywords.push(`amd ${base.toLowerCase()}`);
+  if (part === "cpu" && /core\s*i[3579]/i.test(base)) keywords.push(`intel ${base.toLowerCase()}`);
+  // Muitos anúncios omitem marca/termo genérico ("i7-7700K" sem "Core"):
+  // uma variação só com o modelo acha o que a busca completa não acha.
+  const short = fold(base)
+    .replace(/\b(processador|core|intel|amd)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (short && /\s/.test(short) && short !== folded) keywords.splice(1, 0, short);
+  return [...new Set(keywords.map((keyword) => fold(keyword).replace(/\s+/g, " ").trim()))];
+}
+
+// Hits crus da API da Shopee (sem amarrar a um produto): servem tanto
+// para a busca de um modelo quanto para descobrir o catálogo da categoria.
+async function fetchShopeeApiHits(
+  part: PartId,
+  keywords: string[],
+  enough: (hits: StoreHit[]) => boolean = (hits) => hits.length >= 30,
+): Promise<{ hits: StoreHit[]; responded: boolean; failed: boolean }> {
+  const hits: StoreHit[] = [];
+  const seen = new Set<string>();
+  let responded = false;
+  let failed = false;
+
+  const first = keywords.slice(0, 2);
+  const rounds: Array<[string, number][]> = [
+    first.map((keyword) => [keyword, 1]),
+    keywords.length > 2 ? keywords.slice(2, 4).map((keyword) => [keyword, 1]) : first.slice(0, 1).map((keyword) => [keyword, 2]),
+  ];
+  for (const round of rounds) {
+    const results = await Promise.all(round.map(([keyword, page]) => shopeeApiSearch(keyword, page)));
+    for (const nodes of results) {
+      if (!nodes) {
+        failed = true;
+        continue;
+      }
+      responded = true;
+      for (const node of nodes) {
+        const title = (node.productName || "").trim();
+        const price = moneyPrice(node.priceMin) || moneyPrice(node.priceMax);
+        const url = node.offerLink || node.productLink;
+        if (!title || !price || !url) continue;
+        // A busca traz acessórios do produto (cabo, capa, adesivo...) com o
+        // nome do componente no título só para aparecer na pesquisa.
+        const foldedTitle = fold(title);
+        if (
+          part !== "case" &&
+          /(cabo|hdmi|displayport|adaptador|conector|extensor|riser|capa|capinha|adesivo|pelicula|skin|estojo|bolsa|maleta|chaveiro|miniatura|caneca|camiseta)/.test(foldedTitle)
+        )
+          continue;
+        if (part === "gpu" && /(suporte|apoio)/.test(foldedTitle)) continue;
+        // Anúncio com várias capacidades (16GB/8GB/4GB) tem priceMin da
+        // variante mais barata, não da capacidade procurada.
+        if (part === "ram" || part === "storage") {
+          const capacities = new Set(
+            [...foldedTitle.replace(/\d\s*x\s*\d{1,2}\s*gb/g, "").matchAll(/(\d+(?:[.,]\d+)?)\s*(?:tb|gb)/g)].map((m) => m[1]),
+          );
+          if (capacities.size > 1) continue;
+        }
+        const dedupe = String(node.itemId || url);
+        if (seen.has(dedupe)) continue;
+        seen.add(dedupe);
+        hits.push({ store: "shopee", title, price, url, image: node.imageUrl || null });
+      }
+    }
+    if (enough(hits)) break;
+  }
+
+  return { hits, responded, failed };
+}
+
+async function searchShopeeApi(part: PartId, key: string, query: string): Promise<{ ok: boolean; hits: StoreHit[] } | null> {
+  const keywords = shopeeApiKeywords(part, query);
+  if (!keywords.length) return null;
+
+  const raw = await fetchShopeeApiHits(part, keywords, (hits) => Boolean(pickMatch(part, key, hits)));
+  const hits = raw.hits.filter((hit) => sameProduct(part, hit.title, key));
+  if (!raw.responded) return null;
+  return { ok: true, hits };
+}
+
 async function searchShopee(part: PartId, key: string, query: string): Promise<{ ok: boolean; hits: StoreHit[] }> {
+  // Com a API oficial ligada, a raspagem fica de fora: ela leva dezenas
+  // de segundos e raramente encontra o que a API não achou.
+  if (shopeeApiEnabled()) return (await searchShopeeApi(part, key, query)) || { ok: false, hits: [] };
+  return searchShopeeScrape(part, key, query);
+}
+
+async function searchShopeeScrape(part: PartId, key: string, query: string): Promise<{ ok: boolean; hits: StoreHit[] }> {
   const [discovered, sacudoHtml] = await Promise.all([shopeeProductUrls(query), sacudoPage(part, query)]);
   const sacudo = sacudoLinks(sacudoHtml);
   const discoveredRanked = [...discovered.urls].sort((a, b) => {
@@ -736,33 +1025,98 @@ async function searchTerabytePages(part: PartId, key: string): Promise<{ ok: boo
 }
 
 function remember(found: Partial<Record<StoreId, StoreHit>>, hit: StoreHit | null) {
-  if (!hit) return;
+  if (!hit || !isStoreUrl(hit.store, hit.url)) return;
   const current = found[hit.store];
-  if (!current || hit.price < current.price) found[hit.store] = hit;
+  if (!current || hit.price < current.price) found[hit.store] = { ...hit, image: safeImage(hit.image) };
 }
 
-export async function findStoreOffers(part: PartId, key: string, query: string) {
-  const cacheKey = JSON.stringify({ v: 21, part, key, query });
+export interface DiscoveredProduct extends ProductKey {
+  seeds: StoreHit[];
+  stores: number;
+}
+
+// Fase 1 — descoberta em catálogo: para buscas genéricas ("placa de
+// video", "ryzen"), pergunta às próprias lojas o que existe, resolve
+// cada título para o produto canônico e ranqueia por cobertura de lojas.
+// Cache longo (Fase 3): o catálogo muda devagar, a consulta não.
+export async function discoverProducts(part: PartId, query: string): Promise<DiscoveredProduct[]> {
+  const cacheKey = `discover-v5:${part}:${fold(query)}`;
+  const cached = cacheGet<DiscoveredProduct[]>(cacheKey);
+  if (cached) return cached;
+
+  const shopeeKeywords = shopeeApiKeywords(part, query);
+  const [kabum, amazon, bing, shopeeRaw] = await Promise.all([
+    searchKabum(query, part),
+    searchAmazon(query),
+    searchBingShopping(query),
+    shopeeKeywords.length
+      ? fetchShopeeApiHits(part, shopeeKeywords)
+      : Promise.resolve({ hits: [] as StoreHit[], responded: false, failed: false }),
+  ]);
+
+  const groups = new Map<string, DiscoveredProduct & { hits: number; cheapest: number }>();
+  const addHit = (hit: StoreHit) => {
+    if (!matchesQuery(query, hit.title)) return;
+    const product = catalogProduct(part, hit.title);
+    if (!product || hit.price < MIN_STORE_PRICE[part]) return;
+    const current = groups.get(product.key);
+    if (!current) {
+      groups.set(product.key, { ...product, seeds: [hit], stores: 1, hits: 1, cheapest: hit.price });
+      return;
+    }
+    current.hits += 1;
+    if (!current.seeds.some((seed) => seed.store === hit.store)) current.stores += 1;
+    if (hit.price < current.cheapest) current.cheapest = hit.price;
+    if (!current.seeds.some((seed) => seed.store === hit.store && seed.url === hit.url)) current.seeds.push(hit);
+  };
+  for (const hit of kabum.hits) addHit(hit);
+  for (const hit of amazon.hits) addHit(hit);
+  for (const hit of bing.hits) if (hit.store !== "kabum") addHit(hit);
+  for (const hit of shopeeRaw.hits) addHit(hit);
+
+  const found = [...groups.values()]
+    .sort((a, b) => b.stores - a.stores || b.hits - a.hits || a.cheapest - b.cheapest)
+    .slice(0, 12)
+    .map(({ hits: _hits, cheapest: _cheapest, ...product }) => product);
+  if (found.length) cacheSet(cacheKey, found, 6 * 60 * 60 * 1000);
+  return found;
+}
+
+export async function findStoreOffers(part: PartId, key: string, query: string, seeds: StoreHit[] = []) {
+  const cacheKey = JSON.stringify({ v: 33, part, key, query });
   const cached = cacheGet<Partial<Record<StoreId, StoreHit>>>(cacheKey);
   if (cached) return cached;
 
-  const token = query.split(/\s+/).slice(-1)[0] || query;
-  const queries = [...new Set([query, `processador ${query}`, token, token.replace(/\s+/g, "")].filter(Boolean))];
+  // Só entram lojas com afiliado ativo (KaBuM, Mercado Livre, Amazon e
+  // Shopee). As buscas de Pichau/Terabyte seguem no arquivo para voltarem
+  // quando os códigos de afiliado dessas lojas chegarem.
   const found: Partial<Record<StoreId, StoreHit>> = {};
-  let complete = true;
 
-  const [amazon, bing, pichau, shopee] = await Promise.all([
-    searchAmazon(query),
-    searchBingShopping(query),
-    searchPichau(part, key),
-    searchShopee(part, key, query),
+  // Sementes da descoberta já são preço fresco de loja para este
+  // produto: cobrindo 2+ lojas, aceita e não busca de novo (a busca ao
+  // vivo de cada produto é a parte lenta da busca genérica).
+  for (const hit of seeds) {
+    if (sameProduct(part, hit.title, key) && hit.price >= MIN_STORE_PRICE[part]) remember(found, hit);
+  }
+  if (Object.keys(found).length >= 2) {
+    // A busca da KaBuM é rápida, então vale completar mesmo com sementes.
+    if (!found.kabum) remember(found, pickMatch(part, key, (await searchKabum(query, part)).hits));
+    return found;
+  }
+
+  const none = { ok: true, hits: [] as StoreHit[] };
+  const [kabum, amazon, bing, shopee] = await Promise.all([
+    found.kabum ? none : searchKabum(query, part),
+    found.amazon ? none : searchAmazon(query),
+    found.mercadolivre ? none : searchBingShopping(query),
+    found.shopee ? none : searchShopee(part, key, query),
   ]);
-  if (!amazon.ok || !bing.ok || !pichau.ok || !shopee.ok) complete = false;
+  let complete = kabum.ok && amazon.ok && bing.ok && shopee.ok;
 
+  remember(found, pickMatch(part, key, kabum.hits));
   remember(found, pickMatch(part, key, amazon.hits));
-  remember(found, pickMatch(part, key, pichau.hits));
   remember(found, pickMatch(part, key, shopee.hits));
-  for (const store of ["mercadolivre", "amazon", "kabum", "pichau", "terabyte", "shopee"] as StoreId[]) {
+  for (const store of ["mercadolivre", "amazon", "shopee"] as StoreId[]) {
     if (found[store]) continue;
     remember(
       found,
@@ -774,46 +1128,177 @@ export async function findStoreOffers(part: PartId, key: string, query: string) 
     );
   }
 
-  for (const term of queries) {
-    const [kabum, terabyte] = await Promise.all([searchKabum(term), searchTerabyte(term)]);
-    if (!kabum.ok || !terabyte.ok) complete = false;
-    if (!found.kabum) remember(found, pickMatch(part, key, kabum.hits));
-    if (!found.terabyte) remember(found, pickMatch(part, key, terabyte.hits));
-    if (found.kabum && found.terabyte) break;
-  }
-
-  if (!found.kabum) remember(found, pickMatch(part, key, await searchKabumPages(part, key, query)));
-  if (!found.terabyte) {
-    const pages = await searchTerabytePages(part, key);
-    if (!pages.ok) complete = false;
-    remember(found, pickMatch(part, key, pages.hits));
-  }
-  if (!found.terabyte) {
-    const sacudo = sacudoLinks(await sacudoPage(part, query));
-    for (const url of sacudo.terabyte.slice(0, 2)) {
-      const html = await fetchText(url, true, 20000);
-      if (!html) continue;
-      const hit = parseTerabyteProduct(html, url);
-      if (hit && sameProduct(part, hit.title, key)) remember(found, hit);
-    }
-  }
-  if (!found.kabum || !found.pichau || !found.terabyte || !found.amazon) {
-    const hardware = await searchHardwarePages(part, key);
-    for (const store of ["kabum", "pichau", "terabyte", "amazon"] as StoreId[]) {
-      if (found[store]) continue;
-      remember(
-        found,
-        pickMatch(
-          part,
-          key,
-          hardware.filter((hit) => hit.store === store),
-        ),
-      );
-    }
-  }
-
+  // As três fontes são instáveis: se alguma faltar, não guarda o
+  // resultado, para a próxima visita tentar de novo em vez de mostrar
+  // "sem preço" até o cache vencer.
+  if (!found.mercadolivre || !found.amazon || !found.shopee) complete = false;
   if (complete) cacheSet(cacheKey, found);
+  else if (Object.keys(found).length) cacheSet(cacheKey, found, 3 * 60 * 1000);
   return found;
+}
+
+async function fetchShopeeFreeHits(query: string): Promise<StoreHit[]> {
+  const base = fold(query).trim();
+  // A API rejeita buscas de uma palavra só, então termos curtos ganham
+  // um complemento neutro.
+  const keywords = /\s/.test(base) ? [base, `${base} novo`] : [`${base} novo`, `${base} original`];
+  const results = await Promise.all(keywords.map((keyword) => shopeeApiSearch(keyword, 1)));
+  const hits: StoreHit[] = [];
+  const seen = new Set<string>();
+  for (const nodes of results) {
+    for (const node of nodes || []) {
+      const title = (node.productName || "").trim();
+      const price = moneyPrice(node.priceMin) || moneyPrice(node.priceMax);
+      const max = moneyPrice(node.priceMax);
+      const url = node.offerLink || node.productLink;
+      if (!title || !price || !url) continue;
+      // Variações muito diferentes no mesmo anúncio: o menor preço engana.
+      if (max && max > price * 3) continue;
+      const id = String(node.itemId || url);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      hits.push({ store: "shopee", title, price, url, image: node.imageUrl || null });
+    }
+  }
+  return hits;
+}
+
+// Busca livre: resultados crus das três lojas para qualquer termo.
+export async function searchFreeStores(query: string): Promise<StoreHit[]> {
+  const cacheKey = `free-v3:${fold(query)}`;
+  const cached = cacheGet<StoreHit[]>(cacheKey);
+  if (cached) return cached;
+
+  const [kabum, amazon, bing, shopee] = await Promise.all([
+    searchKabum(query).catch(() => ({ ok: false, hits: [] as StoreHit[] })),
+    searchAmazon(query).catch(() => ({ ok: false, hits: [] as StoreHit[] })),
+    searchBingShopping(query).catch(() => ({ ok: false, hits: [] as StoreHit[] })),
+    fetchShopeeFreeHits(query).catch(() => [] as StoreHit[]),
+  ]);
+  const allowed = new Set<StoreId>(["kabum", "mercadolivre", "amazon", "shopee"]);
+  const seen = new Set<string>();
+  const hits = [...kabum.hits, ...amazon.hits, ...bing.hits.filter((hit) => hit.store !== "kabum"), ...shopee]
+    .filter((hit) => {
+      if (!allowed.has(hit.store) || hit.price <= 0 || !isStoreUrl(hit.store, hit.url)) return false;
+      if (/(open\s*box|usad[oa]s?|seminov[oa]s?|recondicionad[oa]s?)/i.test(hit.title)) return false;
+      const key = `${hit.store}:${hit.url}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map(({ thumb, ...hit }) => ({
+      ...hit,
+      image: safeImage(hit.image) || safeImage(thumb),
+      title: hit.title.replace(/^(an[uú]ncio patrocinado|patrocinado)\s*[-–:]\s*/i, ""),
+    }));
+
+  const complete = [...allowed].every((store) => hits.some((hit) => hit.store === store));
+  if (hits.length) cacheSet(cacheKey, hits, complete ? 20 * 60 * 1000 : 3 * 60 * 1000);
+  return hits;
+}
+
+export interface DealHit extends StoreHit {
+  oldPrice: number | null;
+}
+
+async function amazonDeals(query: string): Promise<DealHit[]> {
+  const html = await fetchText("https://www.amazon.com.br/s?k=" + encodeURIComponent(query));
+  if (!html) return [];
+  const hits: DealHit[] = [];
+  for (const block of html.split('data-component-type="s-search-result"').slice(1)) {
+    const asin = block.match(/data-asin="([A-Z0-9]{10})"/)?.[1];
+    const title = decodeHtml(block.match(/<h2[^>]*aria-label="([^"]+)"/)?.[1] || block.match(/<h2[\s\S]*?<span>([^<]+)<\/span>/)?.[1] || "")
+      .replace(/^(an[uú]ncio patrocinado|patrocinado)\s*[-–:]\s*/i, "");
+    const start = block.indexOf('data-cy="price-recipe"');
+    if (!asin || !title || start < 0) continue;
+    const end = block.indexOf("data-cy=", start + 10);
+    const recipe = block.slice(start, end > start ? end : start + 3000);
+    const price = parseBrl(recipe.match(/class="a-price(?![^"]*a-text-price)[^"]*"[^>]*>\s*<span class="a-offscreen">([^<]+)/)?.[1] || "");
+    const strike = parseBrl(recipe.match(/data-a-strike="true"[^>]*>\s*<span class="a-offscreen">([^<]+)/)?.[1] || "");
+    if (!price || !strike || strike <= price) continue;
+
+    // O preço riscado da Amazon costuma ser só o valor sem o desconto do
+    // Pix. Compara com o total parcelado para medir a promoção de verdade.
+    const installments = recipe.match(/(\d+)x de\s*<\/span>\s*<span class="a-price a-text-price"[^>]*>\s*<span class="a-offscreen">([^<]+)/);
+    const installment = installments ? parseBrl(installments[2]) : null;
+    let basis = price;
+    if (installments && installment && /sem juros/i.test(recipe)) basis = Math.max(price, Number(installments[1]) * installment);
+    else if (/pix/i.test(recipe)) continue;
+    if (basis >= strike) continue;
+
+    const image = block.match(/https:\/\/m\.media-amazon\.com\/images\/I\/[^"\s]+/)?.[0] || null;
+    hits.push({
+      store: "amazon",
+      title,
+      price,
+      oldPrice: Math.round(price * (strike / basis) * 100) / 100,
+      url: `https://www.amazon.com.br/dp/${asin}`,
+      image,
+    });
+  }
+  return hits;
+}
+
+async function shopeeDeals(query: string): Promise<DealHit[]> {
+  const nodes = await shopeeApiSearch(query, 1, "priceDiscountRate ratingStar sales", 2);
+  const hits: DealHit[] = [];
+  for (const node of nodes || []) {
+    const title = (node.productName || "").trim();
+    const price = moneyPrice(node.priceMin);
+    const max = moneyPrice(node.priceMax) || price;
+    const rate = Number(node.priceDiscountRate) || 0;
+    const url = node.offerLink || node.productLink;
+    if (!title || !price || !max || !url || rate <= 0 || rate >= 100) continue;
+    if (max > price * 1.3) continue;
+    if ((Number(node.ratingStar) || 0) < 4.5 || (Number(node.sales) || 0) < 5) continue;
+    hits.push({
+      store: "shopee",
+      title,
+      price,
+      oldPrice: Math.round((price / (1 - rate / 100)) * 100) / 100,
+      url,
+      image: node.imageUrl || null,
+    });
+  }
+  return hits;
+}
+
+async function mercadoLivreDeals(query: string): Promise<DealHit[]> {
+  const { hits } = await searchBingShopping(query);
+  return hits
+    .filter((hit) => hit.store === "mercadolivre")
+    .map(({ thumb, ...hit }) => ({ ...hit, image: thumb || null, oldPrice: null }));
+}
+
+export async function kabumDeals(): Promise<Array<DealHit & { part: PartId }>> {
+  const offers = encodeURIComponent(Buffer.from(JSON.stringify({ has_offer: ["true"] })).toString("base64"));
+  const pages = await Promise.all(
+    [
+      ["hardware", 1],
+      ["hardware", 2],
+      ["hardware", 3],
+      ["perifericos/gabinetes", 1],
+    ].map(([category, page]) =>
+      fetchKabum(
+        `https://servicespub.prod.api.aws.grupokabum.com.br/catalog/v2/products-by-category/${category}?page_size=100&page_number=${page}&facet_filters=${offers}`,
+      ).catch(() => ({ ok: false, hits: [] as KabumHit[] })),
+    ),
+  );
+  const deals: Array<DealHit & { part: PartId }> = [];
+  for (const { menu, ...hit } of pages.flatMap((page) => page.hits)) {
+    if (!hit.oldPrice || /\s\+\s/.test(hit.title)) continue;
+    if (/(acessorio|extern|portatil|notebook|kit|combo)/.test(menu)) continue;
+    const part = (["cooler", "gpu", "motherboard", "cpu", "storage", "psu", "case", "ram"] as PartId[]).find((id) =>
+      KABUM_MENU[id].test(menu),
+    );
+    if (part) deals.push({ ...hit, part });
+  }
+  return deals;
+}
+
+export async function searchDeals(query: string): Promise<DealHit[]> {
+  const batches = await Promise.all([amazonDeals(query), shopeeDeals(query), mercadoLivreDeals(query)].map((job) => job.catch(() => [])));
+  return batches.flat();
 }
 
 export function queryFromTitle(part: PartId, title: string) {

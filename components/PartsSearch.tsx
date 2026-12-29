@@ -1,16 +1,19 @@
 "use client";
 
+import { readApi } from "@/lib/readApi";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Header } from "@/components/Header";
+import { AdSlot } from "@/components/AdSlot";
 import { Icon } from "@/components/Icon";
-import { SiteFooter } from "@/components/SiteFooter";
 import { UnifiedResults } from "@/components/UnifiedResults";
+import { ADSENSE_SLOT_FAIXA } from "@/lib/ads";
+import { isBuildQueryValid } from "@/lib/buildSearch";
 import { CITIES, findCity, fold, matchCities, resolveCity, toPlace } from "@/lib/cities";
+import { isOutsideBuild, searchTarget } from "@/lib/freeSearch";
 import { locateErrorMessage, locatePlace } from "@/lib/locate";
 import { PART_PAGE_BY_ID, PART_PAGES } from "@/lib/partPages";
-import { guessPartFromQuery, PARTS } from "@/lib/parts";
+import { PARTS } from "@/lib/parts";
 import type { City, NewOffer, OffersResponse, PartId, Place, SearchResponse, SortMode } from "@/lib/types";
 
 const STORAGE = "pcpobre-build-v1";
@@ -47,12 +50,23 @@ export function PartsSearch({
   const searchParams = useSearchParams();
   const startPart = PARTS.find((item) => item.id === initialPart) || PARTS[0];
   const urlCity = cityFromParam(searchParams.get("cidade"));
-  const urlQuery = searchParams.get("q");
-  const urlPartId =
-    (searchParams.get("peca") as PartId | null) ||
-    (urlQuery ? guessPartFromQuery(urlQuery) : initialPart);
-  const urlPart = PARTS.find((item) => item.id === urlPartId) || startPart;
   const urlRadius = Number(searchParams.get("raio"));
+
+  function initialQuery(params: { get(name: string): string | null }) {
+    const q = (params.get("q") || "").trim();
+    if (q) return q;
+    if (categoryNav) return startPart.query;
+    return PARTS.find((item) => item.id === params.get("peca"))?.query || "";
+  }
+
+  // Na página de categoria, um termo ambíguo ("650W") continua na categoria.
+  function targetFor(value: string): PartId | null {
+    const found = searchTarget(value).part;
+    if (found || !categoryNav) return found;
+    if (value === startPart.query) return startPart.id;
+    if (!isOutsideBuild(value) && isBuildQueryValid(startPart.id, value)) return startPart.id;
+    return null;
+  }
 
   const [place, setPlace] = useState<Place>(urlCity ? toPlace(urlCity) : toPlace(CITIES[0]));
   const [cityDraft, setCityDraft] = useState(urlCity?.name || CITIES[0].name);
@@ -62,52 +76,47 @@ export function PartsSearch({
   const [hydrated, setHydrated] = useState(false);
   const [radiusKm, setRadiusKm] = useState([10, 20, 40, 65, 100, 150].includes(urlRadius) ? urlRadius : 40);
   const [ready, setReady] = useState(false);
-  const [partId, setPartId] = useState<PartId>(urlPart.id);
-  const [query, setQuery] = useState(urlQuery || urlPart.query);
+  const [query, setQuery] = useState(() => initialQuery(searchParams));
+  const [active, setActive] = useState(() => ({ query: initialQuery(searchParams), run: 0 }));
+  const [resultPart, setResultPart] = useState<PartId | null>(categoryNav ? startPart.id : null);
   const [locEdit, setLocEdit] = useState(false);
   const [sort, setSort] = useState<SortMode>("newest");
   const [maxPrice, setMaxPrice] = useState("");
-  const [source, setSource] = useState<"all" | "facebook" | "olx">("all");
   const [loading, setLoading] = useState(false);
   const [geoLoading, setGeoLoading] = useState(false);
   const [error, setError] = useState("");
   const [data, setData] = useState<SearchResponse | null>(null);
   const [offers, setOffers] = useState<NewOffer[]>([]);
   const [offersLoading, setOffersLoading] = useState(false);
+  const [correctedQuery, setCorrectedQuery] = useState("");
   const cityDraftRef = useRef(cityDraft);
   const cityInputRef = useRef<HTMLInputElement>(null);
   const writtenUrl = useRef<string | null>(null);
-  const queryRef = useRef(query);
-  const partIdRef = useRef(partId);
-  const readyRef = useRef(ready);
+  const searchId = useRef(0);
   cityDraftRef.current = cityDraft;
-  queryRef.current = query;
-  partIdRef.current = partId;
-  readyRef.current = ready;
 
-  const part = PARTS.find((item) => item.id === partId) || PARTS[0];
   const visibleListings = data?.listings || [];
   const cityMatches = useMemo(() => matchCities(cityDraft), [cityDraft]);
 
-  function writeUrl(nextPlace: Place, nextPart: PartId, nextQuery: string, nextRadius: number) {
+  function urlParams(nextPlace: Place, nextQuery: string, nextRadius: number) {
     const params = new URLSearchParams();
     params.set("cidade", citySlug(nextPlace.city));
-    if (!categoryNav) params.set("peca", nextPart);
-    params.set("q", nextQuery);
+    if (nextQuery) params.set("q", nextQuery);
     if (nextRadius !== 40) params.set("raio", String(nextRadius));
-    const path = categoryNav ? `/pecas/${PART_PAGE_BY_ID[nextPart].slug}` : "/pecas";
-    writtenUrl.current = params.toString();
-    router.replace(`${path}?${params.toString()}`, { scroll: false });
+    return params.toString();
+  }
+
+  function writeUrl(nextPlace: Place, nextQuery: string, nextRadius: number) {
+    const stamp = urlParams(nextPlace, nextQuery, nextRadius);
+    const path = categoryNav ? `/pecas/${PART_PAGE_BY_ID[startPart.id].slug}` : "/pecas";
+    writtenUrl.current = stamp;
+    router.replace(`${path}?${stamp}`, { scroll: false });
   }
 
   useEffect(() => {
     const stamp = searchParams.toString();
     const nextCity = cityFromParam(searchParams.get("cidade"));
-    const nextQueryParam = searchParams.get("q");
-    const nextPartId =
-      (searchParams.get("peca") as PartId | null) ||
-      (nextQueryParam ? guessPartFromQuery(nextQueryParam) : initialPart);
-    const nextPart = PARTS.find((item) => item.id === nextPartId) || startPart;
+    const nextQuery = initialQuery(searchParams);
     const nextRadius = Number(searchParams.get("raio"));
 
     if (!hydrated) {
@@ -132,19 +141,11 @@ export function PartsSearch({
       setPlace(toPlace(nextCity));
       setCityDraft(nextCity.name);
     }
-    const nextQuery = nextQueryParam || nextPart.query;
-    const queryChanged = nextQuery !== queryRef.current;
-    const partChanged = nextPart.id !== partIdRef.current;
-    setPartId(nextPart.id);
     setQuery(nextQuery);
+    setActive((current) => (current.query === nextQuery ? current : { query: nextQuery, run: current.run + 1 }));
     if ([10, 20, 40, 65, 100, 150].includes(nextRadius)) setRadiusKm(nextRadius);
-    if (nextCity || nextQueryParam || searchParams.get("peca") || categoryNav) {
-      setReady(Boolean(nextCity) || categoryNav || Boolean(nextQueryParam));
-    }
+    if (nextCity || nextQuery || categoryNav) setReady(true);
     setHydrated(true);
-    if (hydrated && readyRef.current && queryChanged && !partChanged) {
-      void search(nextQuery);
-    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
@@ -191,19 +192,40 @@ export function PartsSearch({
     return null;
   }
 
-  async function search(nextQuery = query) {
+  async function search(nextQuery: string) {
+    const id = ++searchId.current;
+    const stale = () => id !== searchId.current;
+    const part = targetFor(nextQuery);
+    const target = part ? { part } : { free: true };
+    setResultPart(part);
     setLoading(true);
     setOffersLoading(true);
     setOffers([]);
     setData(null);
     setError("");
+    setCorrectedQuery("");
     let listings: SearchResponse["listings"] = [];
+
+    const fetchOffers = async (body: object) => {
+      const res = await fetch("/api/offers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = await readApi(res);
+      if (res.status === 429 && !stale()) setError(json.error || "Muitas buscas em pouco tempo.");
+      if (!res.ok) throw new Error(json.error || "Ofertas falharam");
+      return json as OffersResponse;
+    };
+    // A busca livre não depende dos anúncios usados, então roda em paralelo.
+    const early = part ? null : fetchOffers({ free: true, query: nextQuery }).catch(() => null);
+
     try {
       const res = await fetch("/api/listings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          part: part.id,
+          ...target,
           city: place.city,
           uf: place.uf,
           state: place.state,
@@ -216,57 +238,77 @@ export function PartsSearch({
           sources: ["facebook", "olx"],
         }),
       });
-      const json = await res.json();
+      const json = await readApi(res);
+      if (stale()) return;
       if (!res.ok) throw new Error(json.error || "Busca falhou");
       const data = json as SearchResponse;
       listings = data.listings || [];
       setData(data);
     } catch (err) {
+      if (stale()) return;
       setError(err instanceof Error ? err.message : "Busca falhou");
       setData(null);
     } finally {
-      setLoading(false);
+      if (!stale()) setLoading(false);
     }
     try {
-      const res = await fetch("/api/offers", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          part: part.id,
-          query: nextQuery,
-          listings: listings.map((item) => ({ title: item.title, price: item.price })),
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Ofertas falharam");
-      setOffers((json as OffersResponse).offers || []);
+      let response = early
+        ? await early
+        : await fetchOffers({
+            part,
+            query: nextQuery,
+            listings: listings.map((item) => ({ title: item.title, price: item.price })),
+          });
+      if (stale()) return;
+      // Peça conhecida sem oferta no catálogo: tenta a busca livre.
+      if (part && !response?.offers?.length) {
+        const fallback = await fetchOffers({ free: true, query: nextQuery }).catch(() => null);
+        if (stale()) return;
+        if (fallback?.offers?.length) {
+          response = fallback;
+          setResultPart(null);
+        }
+      }
+      setOffers(response?.offers || []);
+      setCorrectedQuery(response?.correctedQuery || "");
     } catch {
+      if (stale()) return;
       setOffers([]);
+      setCorrectedQuery("");
     } finally {
-      setOffersLoading(false);
+      if (!stale()) setOffersLoading(false);
     }
   }
 
   useEffect(() => {
     if (!hydrated || !ready) return;
-    writeUrl(place, part.id, query, radiusKm);
-    void search(query);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, ready, part.id, place.label, radiusKm]);
-
-  function choosePart(id: PartId) {
-    const next = PARTS.find((item) => item.id === id) || PARTS[0];
-    setPartId(next.id);
-    setQuery(next.query);
-    setData(null);
-    setOffers([]);
-    if (categoryNav) {
-      const params = new URLSearchParams();
-      params.set("cidade", citySlug(place.city));
-      params.set("q", next.query);
-      if (radiusKm !== 40) params.set("raio", String(radiusKm));
-      router.push(`/pecas/${PART_PAGE_BY_ID[next.id].slug}?${params.toString()}`);
+    writeUrl(place, active.query, radiusKm);
+    if (!active.query) {
+      searchId.current++;
+      setLoading(false);
+      setOffersLoading(false);
+      setData(null);
+      setOffers([]);
+      setError("");
+      return;
     }
+    void search(active.query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, ready, active, place.label, radiusKm]);
+
+  function submitSearch() {
+    const next = query.trim();
+    if (!next) {
+      setError("Digite o que você procura.");
+      return;
+    }
+    if (categoryNav && targetFor(next) !== startPart.id) {
+      router.push(`/pecas?${urlParams(place, next, radiusKm)}`);
+      return;
+    }
+    setError("");
+    setActive((current) => ({ query: next, run: current.run + 1 }));
+    if (!ready) startSearch();
   }
 
   function startSearch() {
@@ -276,16 +318,25 @@ export function PartsSearch({
       setCityOpen(true);
       return;
     }
+    const typed = query.trim();
+    if (typed && typed !== active.query && (!categoryNav || targetFor(typed) === startPart.id)) {
+      setActive((current) => (current.query === typed ? current : { query: typed, run: current.run + 1 }));
+    }
     setReady(true);
     setLocEdit(false);
   }
 
   return (
-    <div className="shell">
-      <Header />
         <div className="wrap parts-page">
           <header className="page-intro">
-            <h1>{heading}</h1>
+            <div className="parts-title">
+              <h1>{heading}</h1>
+              {categoryNav && (
+                <a className="guide-jump" href="#guia">
+                  Guia de compra
+                </a>
+              )}
+            </div>
             <p>{intro}</p>
             <nav className="part-links" aria-label="Peças">
               {PART_PAGES.map((item) => (
@@ -404,67 +455,21 @@ export function PartsSearch({
           </div>
 
           <section className="stage parts-stage">
-            <div className="stage-head">
-              <div>
-                <div className="panel-kicker">Departamento</div>
-                <h2>{part.name}</h2>
-              </div>
-            </div>
-
-            <div className="chips">
-              {PARTS.map((item) => (
-                <button
-                  key={item.id}
-                  className={`chip ${part.id === item.id ? "on" : ""}`}
-                  onClick={() => choosePart(item.id)}
-                >
-                  {item.name}
-                </button>
-              ))}
-            </div>
-
-            <div className="chips">
-              {part.hints.map((hint) => (
-                <button
-                  key={hint}
-                  className={`chip ${query === hint ? "on" : ""}`}
-                  onClick={() => {
-                    setQuery(hint);
-                    if (ready) {
-                      writeUrl(place, part.id, hint, radiusKm);
-                      void search(hint);
-                    }
-                  }}
-                >
-                  {hint}
-                </button>
-              ))}
-              <button className={`chip ${source === "all" ? "on" : ""}`} onClick={() => setSource("all")}>
-                Tudo
-              </button>
-              <button className={`chip ${source === "facebook" ? "on" : ""}`} onClick={() => setSource("facebook")}>
-                Marketplace
-              </button>
-              <button className={`chip ${source === "olx" ? "on" : ""}`} onClick={() => setSource("olx")}>
-                OLX
-              </button>
-            </div>
-
             <form
               className="filters"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!ready) {
-                  startSearch();
-                  return;
-                }
-                writeUrl(place, part.id, query, radiusKm);
-                void search();
+                submitSearch();
               }}
             >
               <label className="field">
                 <span>Busca</span>
-                <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar peça" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Busque qualquer peça ou periférico"
+                  maxLength={120}
+                />
               </label>
               <label className="field">
                 <span>Preço máx.</span>
@@ -496,30 +501,38 @@ export function PartsSearch({
                 <p>Escolhe a cidade e busca.</p>
               </div>
             )}
+            {ready && !active.query && !error && (
+              <div className="empty">
+                <div className="panel-kicker">Busca</div>
+                <p>Digite o que você procura, como RTX 4060, monitor 144Hz ou teclado mecânico.</p>
+              </div>
+            )}
             {error && ready && <div className="empty">{error}</div>}
             {ready && (loading || data || offers.length > 0 || offersLoading) && (
               <>
                 <p className="muted results-meta">
-                  {loading ? "Buscando..." : `${visibleListings.length} usadas · ${offers.length} novas no mesmo quadro`}
+                  {correctedQuery && correctedQuery !== active.query ? `Busca interpretada como "${correctedQuery}" · ` : ""}
+                  {loading || offersLoading ? "Buscando..." : `${visibleListings.length} usadas · ${offers.length} novas no mesmo quadro`}
                   {data && !data.sources.facebook.ok ? " · Marketplace falhou" : ""}
                   {data && !data.sources.olx.ok ? " · OLX falhou" : ""}
                 </p>
                 <UnifiedResults
-                  part={part.id}
+                  part={resultPart}
                   listings={visibleListings}
                   offers={offers}
                   loading={loading}
                   offersLoading={offersLoading}
                   sort={sort}
-                  source={source}
+                  source="all"
                   placeLabel={place.label}
                   selectable={false}
                 />
               </>
             )}
           </section>
+          {ready && (visibleListings.length > 0 || offers.length > 0) && (
+            <AdSlot key={categoryNav ? startPart.id : "pecas"} slot={ADSENSE_SLOT_FAIXA} />
+          )}
         </div>
-      <SiteFooter />
-    </div>
   );
 }

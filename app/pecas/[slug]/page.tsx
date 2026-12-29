@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { Header } from "@/components/Header";
+import { PartGuide } from "@/components/PartGuide";
 import { PartsSearch } from "@/components/PartsSearch";
+import { SiteFooter } from "@/components/SiteFooter";
 import { PART_PAGES, partFromSlug } from "@/lib/partPages";
 import { SITE_NAME } from "@/lib/site";
 
@@ -46,8 +49,24 @@ export default async function PartCategoryPage({ params }: Props) {
   if (!page) notFound();
 
   return (
-    <Suspense fallback={<div className="shell" />}>
-      <PartsSearch initialPart={page.id} heading={page.heading} intro={page.intro} categoryNav />
-    </Suspense>
+    <div className="shell">
+      <Header />
+      <main>
+        <Suspense
+          fallback={
+            <div className="wrap parts-page parts-fallback">
+              <header className="page-intro">
+                <h1>{page.heading}</h1>
+                <p>{page.intro}</p>
+              </header>
+            </div>
+          }
+        >
+          <PartsSearch initialPart={page.id} heading={page.heading} intro={page.intro} categoryNav />
+        </Suspense>
+        <PartGuide part={page.id} />
+      </main>
+      <SiteFooter />
+    </div>
   );
 }

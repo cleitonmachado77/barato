@@ -17,4 +17,7 @@ As chaves ficam em `.env.local`:
 - `PILOTERR_API_KEY` — OLX (e fallback do Marketplace)
 - `NEXT_PUBLIC_GA_MEASUREMENT_ID` — Google Analytics 4 (`G-LVC9RWYS9G`)
 
-Nunca exponha as chaves de API no frontend. As buscas passam pelas rotas `/api/*`. O ID do Analytics é público e vai no layout.
+- `NEXT_PUBLIC_ADSENSE_CLIENT` — Google AdSense (`ca-pub-1748171953398330`)
+- `NEXT_PUBLIC_ADSENSE_SLOT_FAIXA` — faixa abaixo dos resultados de peças (`6975823374`)
+
+Nunca exponha as chaves de API no frontend. As buscas passam pelas rotas `/api/*`. Os IDs do Analytics e do AdSense são públicos. O arquivo `public/ads.txt` autoriza o Google a vender anúncios neste domínio.

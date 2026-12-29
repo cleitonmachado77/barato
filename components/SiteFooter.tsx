@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { PART_PAGES } from "@/lib/partPages";
 import { PARTS } from "@/lib/parts";
-import { CONTACT_EMAIL } from "@/lib/site";
 import { Logo } from "./Logo";
 
 export function SiteFooter() {
@@ -16,7 +15,7 @@ export function SiteFooter() {
           </p>
         </div>
         <div>
-          <h2>Departamentos</h2>
+          <h2>Componentes</h2>
           {PART_PAGES.map((page) => (
             <Link key={page.slug} href={`/pecas/${page.slug}`}>
               {PARTS.find((part) => part.id === page.id)?.name}
@@ -32,12 +31,8 @@ export function SiteFooter() {
         </div>
         <div>
           <h2>Atendimento</h2>
-          <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
-          <p>Resposta em horário comercial. Anúncios de terceiros: confira a procedência.</p>
+          <p>Anúncios de terceiros: confira a procedência antes de comprar.</p>
         </div>
-      </div>
-      <div className="wrap footer-legal">
-        Links de loja nova podem gerar comissão, sem custo extra. Fotos das peças: Wikimedia Commons.
       </div>
     </footer>
   );

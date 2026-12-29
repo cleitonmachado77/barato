@@ -277,23 +277,3 @@ export async function searchOlx(opts: {
       ),
     );
 }
-
-export async function readBalances() {
-  const lobstrKey = process.env.LOBSTR_API_KEY;
-  const piloterrKey = process.env.PILOTERR_API_KEY;
-  const [lobstr, piloterr] = await Promise.all([
-    lobstrKey
-      ? fetchJson(`${LOBSTR}/balance`, { headers: { Authorization: `Bearer ${lobstrKey}` } }, 15000)
-      : Promise.resolve({ ok: false, status: 0, data: null }),
-    piloterrKey
-      ? fetchJson(`${PILOTERR}/v2/usage`, { headers: { "x-api-key": piloterrKey } }, 15000)
-      : Promise.resolve({ ok: false, status: 0, data: null }),
-  ]);
-
-  const lobstrData = lobstr.data as { credits?: number } | null;
-  const piloterrData = piloterr.data as { remaining?: number } | null;
-  return {
-    lobstr: lobstr.ok ? lobstrData?.credits ?? null : null,
-    piloterr: piloterr.ok ? piloterrData?.remaining ?? null : null,
-  };
-}

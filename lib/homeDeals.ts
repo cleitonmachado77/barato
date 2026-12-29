@@ -1,7 +1,9 @@
 import { cacheGet, cacheSet } from "./cache";
-import { extractProduct, fold } from "./models";
-import { isRelevant, PART_MAP } from "./parts";
-import { storeLink } from "./stores";
+import { catalogProduct, fold } from "./models";
+import { PART_MAP } from "./parts";
+import { isStoreUrl, safeImage } from "./safeUrl";
+import { kabumDeals, searchDeals, type DealHit } from "./storeSearch";
+import { SEARCH_STORES, storeLink } from "./stores";
 import type { PartId, StoreId } from "./types";
 
 export interface HomeDeal {
@@ -21,247 +23,128 @@ export interface HomeDeal {
   affiliate: boolean;
 }
 
-const UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-
 const MIN_PRICE: Record<PartId, number> = {
-  cpu: 120,
-  motherboard: 150,
-  ram: 60,
-  gpu: 250,
-  storage: 50,
-  psu: 90,
-  case: 70,
-  cooler: 35,
+  cpu: 250,
+  motherboard: 250,
+  ram: 100,
+  gpu: 600,
+  storage: 120,
+  psu: 150,
+  case: 120,
+  cooler: 60,
 };
 
-const QUERIES: Array<{ part: PartId; query: string }> = [
-  { part: "cpu", query: "processador ryzen 5 5600" },
-  { part: "cpu", query: "processador core i5 12400" },
-  { part: "gpu", query: "placa de video rtx 4060" },
-  { part: "gpu", query: "placa de video rx 7600" },
+const MIN_DISCOUNT = 5;
+const MAX_DISCOUNT: Partial<Record<StoreId, number>> = { amazon: 60, shopee: 50, kabum: 60 };
+
+const DEAL_QUERIES: Array<{ part: PartId; query: string }> = [
+  { part: "cpu", query: "processador amd ryzen" },
+  { part: "cpu", query: "processador intel core i5" },
+  { part: "gpu", query: "placa de video rtx" },
   { part: "motherboard", query: "placa mae b550" },
   { part: "ram", query: "memoria ram ddr4 16gb" },
   { part: "storage", query: "ssd nvme 1tb" },
-  { part: "psu", query: "fonte 650w 80 plus" },
+  { part: "psu", query: "fonte atx 650w" },
   { part: "case", query: "gabinete gamer" },
-  { part: "cooler", query: "water cooler 240" },
+  { part: "cooler", query: "water cooler 240mm" },
 ];
 
-const STORE_NAME: Record<"kabum" | "terabyte", string> = {
-  kabum: "KaBuM",
-  terabyte: "Terabyte",
-};
-
-const QUERY_STOP = new Set([
-  "processador",
-  "placa",
-  "mae",
-  "video",
-  "memoria",
-  "fonte",
-  "gabinete",
-  "gamer",
-  "plus",
-  "water",
-  "cooler",
-]);
-
-const COMPLETE_PC = /(^pc\b|\bpc\s+(gamer|para)|computador|notebook|ultrabook|laptop|setup\s*gamer)/i;
-
-function queryTokens(query: string) {
-  return fold(query)
-    .split(/[^a-z0-9]+/)
-    .filter((token) => token && !QUERY_STOP.has(token) && (token.length >= 3 || /\d{3,}/.test(token) || /^(rx|i[3579])$/.test(token)));
-}
-
-function matchesDealQuery(query: string, title: string) {
-  const tokens = queryTokens(query);
-  if (!tokens.length) return true;
-  const hay = fold(title);
-  return tokens.every((token) => hay.includes(token));
-}
-
-function usableTitle(part: PartId, query: string, title: string) {
-  if (COMPLETE_PC.test(title)) return false;
-  if (!isRelevant(part, title)) return false;
-  return matchesDealQuery(query, title);
-}
-
-function money(value: number) {
-  return value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
-
-function discountPct(price: number, oldPrice: number | null) {
-  if (oldPrice == null || oldPrice <= price) return 0;
-  return Math.round((1 - price / oldPrice) * 100);
-}
-
-async function fetchJson(url: string) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 12000);
-  try {
-    const res = await fetch(url, {
-      headers: { "User-Agent": UA, Accept: "application/json", "Accept-Language": "pt-BR" },
-      signal: ctrl.signal,
-      cache: "no-store",
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as unknown;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const EXCLUDED_TITLE =
+  /(tarjeta|fuente|gabinete para pc gamer con|open\s*box|\busad[oa]s?\b|seminov|recondicionad|notebook|laptop|so-?dimm|servidor|\becc\b|kit\s*upgrade|\bcombo\b|ventoinha|extern[oa]|portatil|vigilancia|skyhawk|\bnas\b|ironwolf|\bdvr\b|^(adaptador|cabo|suporte|case|capa)|case para|gaveta|enclosure|testador|pasta termica|adesivo)/;
+const WORKSTATION = /\b(ai top|nvidia quadro|quadro rtx|rtx pro|rtx a\d{3,4}|radeon pro|threadripper|xeon|epyc|workstation)\b/;
 
 type RawDeal = {
+  key: string;
   part: PartId;
   title: string;
   price: number;
   oldPrice: number | null;
   discountPct: number;
-  image: string | null;
-  store: "kabum" | "terabyte";
+  image: string;
+  store: StoreId;
   url: string;
 };
 
-async function kabumDeals(part: PartId, query: string): Promise<RawDeal[]> {
-  const data = (await fetchJson(
-    "https://servicespub.prod.api.aws.grupokabum.com.br/catalog/v2/products?query=" +
-      encodeURIComponent(query) +
-      "&page_size=20&page_number=1",
-  )) as {
-    data?: Array<{
-      id: number;
-      attributes?: {
-        title?: string;
-        price?: number;
-        price_with_discount?: number;
-        old_price?: number;
-        discount_percentage?: number;
-        available?: boolean;
-        is_openbox?: boolean;
-        product_link?: string;
-        photos?: { m?: string[]; g?: string[] };
-      };
-    }>;
-  } | null;
-
-  const deals: RawDeal[] = [];
-  for (const item of data?.data || []) {
-    const attr = item.attributes;
-    if (!attr?.title || attr.is_openbox || attr.available === false) continue;
-    if (!usableTitle(part, query, attr.title)) continue;
-    const price = Number(attr.price_with_discount || attr.price);
-    if (!Number.isFinite(price) || price < MIN_PRICE[part]) continue;
-    const listed = Number(attr.old_price) > price ? Number(attr.old_price) : Number(attr.price);
-    const oldPrice = Number.isFinite(listed) && listed > price ? listed : null;
-    const pct = Math.max(Number(attr.discount_percentage) || 0, discountPct(price, oldPrice));
-    deals.push({
-      part,
-      title: attr.title,
-      price,
-      oldPrice,
-      discountPct: pct,
-      image: attr.photos?.g?.[0] || attr.photos?.m?.[0] || null,
-      store: "kabum",
-      url: `https://www.kabum.com.br/produto/${item.id}/${attr.product_link || ""}`,
-    });
-  }
-  return deals;
+function money(value: number) {
+  return value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
-async function terabyteDeals(part: PartId, query: string): Promise<RawDeal[]> {
-  const data = (await fetchJson(
-    "https://search-api.terabyteshop.com.br/api/search/?q=" + encodeURIComponent(query) + "&limit=20&page=1",
-  )) as {
-    products?: Array<{
-      nome?: string;
-      preco?: number;
-      precoAntigo?: number;
-      precoDe?: number;
-      slug?: string;
-      imagem?: string;
-      estoque?: number;
-      externalId?: string;
-      id?: number;
-      isPromo?: number;
-      promoDiscount?: string;
-    }>;
-  } | null;
+function toRawDeal(part: PartId, hit: DealHit): RawDeal | null {
+  const title = hit.title.replace(/\s+/g, " ").trim();
+  const text = fold(title);
+  if (!hit.image || !safeImage(hit.image) || !isStoreUrl(hit.store, hit.url) || hit.price < MIN_PRICE[part]) return null;
+  if (EXCLUDED_TITLE.test(text) || WORKSTATION.test(text)) return null;
+  const product = catalogProduct(part, title);
+  if (!product) return null;
 
-  const deals: RawDeal[] = [];
-  for (const item of data?.products || []) {
-    if (!item.nome || item.estoque === 0) continue;
-    if (!usableTitle(part, query, item.nome)) continue;
-    const price = Number(item.preco);
-    if (!Number.isFinite(price) || price < MIN_PRICE[part]) continue;
-    const listed = Number(item.precoAntigo);
-    const oldPrice = Number.isFinite(listed) && listed > price * 1.03 ? listed : null;
-    const pct = discountPct(price, oldPrice);
-    const id = item.externalId || item.id;
-    deals.push({
-      part,
-      title: item.nome,
-      price,
-      oldPrice,
-      discountPct: pct,
-      image: item.imagem || null,
-      store: "terabyte",
-      url:
-        id && item.slug
-          ? `https://www.terabyteshop.com.br/produto/${id}/${item.slug}`
-          : `https://www.terabyteshop.com.br/busca?str=${encodeURIComponent(query)}`,
-    });
+  let discountPct = 0;
+  if (hit.oldPrice) {
+    discountPct = Math.round((1 - hit.price / hit.oldPrice) * 100);
+    if (discountPct < MIN_DISCOUNT || discountPct > (MAX_DISCOUNT[hit.store] || 60)) return null;
+  } else if (hit.store !== "mercadolivre") {
+    return null;
   }
-  return deals;
+
+  const key =
+    part === "case" || part === "cooler" ? `${part}:${text.replace(/[^a-z0-9]+/g, " ").trim().slice(0, 40)}` : product.key;
+  return {
+    key,
+    part,
+    title,
+    price: hit.price,
+    oldPrice: hit.oldPrice,
+    discountPct,
+    image: hit.image,
+    store: hit.store,
+    url: hit.url,
+  };
 }
 
-function productKey(deal: RawDeal) {
-  const extracted = extractProduct(deal.part, deal.title);
-  return extracted?.key || `${deal.part}:${fold(deal.title).slice(0, 48)}`;
+const PART_ORDER: PartId[] = ["gpu", "cpu", "storage", "ram", "motherboard", "psu", "cooler", "case"];
+
+function byDiscount(a: RawDeal, b: RawDeal) {
+  if (a.discountPct || b.discountPct) return b.discountPct - a.discountPct || a.price - b.price;
+  return PART_ORDER.indexOf(a.part) - PART_ORDER.indexOf(b.part);
 }
 
 function pickDeals(raw: RawDeal[], limit = 12) {
-  const best = new Map<string, RawDeal>();
-  for (const deal of raw) {
-    const key = productKey(deal);
-    const current = best.get(key);
-    if (!current) {
-      best.set(key, deal);
-      continue;
-    }
-    const betterPromo = deal.discountPct > current.discountPct;
-    const cheaper = deal.discountPct === current.discountPct && deal.price < current.price;
-    if (betterPromo || cheaper) best.set(key, deal);
-  }
-
-  const ranked = [...best.values()].sort((a, b) => {
-    const promoA = a.discountPct >= 5 ? 1 : 0;
-    const promoB = b.discountPct >= 5 ? 1 : 0;
-    if (promoA !== promoB) return promoB - promoA;
-    if (a.discountPct !== b.discountPct) return b.discountPct - a.discountPct;
-    return a.price - b.price;
+  // Descarta preços muito fora da faixa do mesmo produto.
+  const prices = new Map<string, number[]>();
+  for (const deal of raw) prices.set(deal.key, [...(prices.get(deal.key) || []), deal.price]);
+  const sane = raw.filter((deal) => {
+    const list = [...(prices.get(deal.key) || [])].sort((a, b) => a - b);
+    if (list.length < 3) return true;
+    const median = list[Math.floor(list.length / 2)];
+    return deal.price >= median * 0.55 && deal.price <= median * 1.8;
   });
 
+  const queues = SEARCH_STORES.map((store) => sane.filter((deal) => deal.store === store.id).sort(byDiscount)).sort(
+    (a, b) => (b[0]?.discountPct || 0) - (a[0]?.discountPct || 0),
+  );
   const picked: RawDeal[] = [];
+  const keys = new Set<string>();
   const perPart = new Map<PartId, number>();
-  const perStore = new Map<RawDeal["store"], number>();
-  const take = (deal: RawDeal, maxPerPart: number, maxPerStore: number) => {
-    if (picked.length >= limit) return;
-    const partCount = perPart.get(deal.part) || 0;
-    const storeCount = perStore.get(deal.store) || 0;
-    if (partCount >= maxPerPart || storeCount >= maxPerStore) return;
-    if (picked.includes(deal)) return;
-    picked.push(deal);
-    perPart.set(deal.part, partCount + 1);
-    perStore.set(deal.store, storeCount + 1);
-  };
 
-  for (const deal of ranked) take(deal, 2, 7);
-  for (const deal of ranked) take(deal, 2, 12);
-  for (const deal of ranked) take(deal, 3, 12);
+  const perStore = queues.map(() => 0);
+  while (picked.length < limit) {
+    const order = queues.map((_, index) => index).sort((a, b) => perStore[a] - perStore[b]);
+    let chosen: { index: number; deal: RawDeal } | null = null;
+    for (const index of order) {
+      for (const maxPerPart of [1, 2, 3]) {
+        const deal = queues[index].find((item) => !keys.has(item.key) && (perPart.get(item.part) || 0) < maxPerPart);
+        if (deal) {
+          chosen = { index, deal };
+          break;
+        }
+      }
+      if (chosen) break;
+    }
+    if (!chosen) break;
+    picked.push(chosen.deal);
+    keys.add(chosen.deal.key);
+    perPart.set(chosen.deal.part, (perPart.get(chosen.deal.part) || 0) + 1);
+    perStore[chosen.index] += 1;
+  }
   return picked;
 }
 
@@ -279,20 +162,39 @@ function toHomeDeal(deal: RawDeal): HomeDeal {
     discountPct: deal.discountPct,
     image: deal.image,
     store: deal.store,
-    storeName: STORE_NAME[deal.store],
+    storeName: link.name,
     url: link.url,
     affiliate: link.affiliate,
   };
 }
 
-export async function loadHomeDeals(): Promise<HomeDeal[]> {
-  const cached = cacheGet<HomeDeal[]>("home-deals-v2");
-  if (cached) return cached;
+const CACHE_KEY = "home-deals-v7";
+let inflight: Promise<HomeDeal[]> | null = null;
+let lastGood: HomeDeal[] = [];
 
-  const batches = await Promise.all(
-    QUERIES.flatMap(({ part, query }) => [kabumDeals(part, query), terabyteDeals(part, query)]),
-  );
-  const deals = pickDeals(batches.flat()).map(toHomeDeal);
-  if (deals.length) cacheSet("home-deals-v2", deals);
-  return deals;
+export async function loadHomeDeals(): Promise<HomeDeal[]> {
+  const cached = cacheGet<HomeDeal[]>(CACHE_KEY);
+  if (cached) return cached;
+  if (inflight) return lastGood.length ? lastGood : inflight;
+
+  inflight = (async () => {
+    const batches = await Promise.all([
+      kabumDeals().then((hits) =>
+        hits.map((hit) => toRawDeal(hit.part, hit)).filter((deal): deal is RawDeal => Boolean(deal)),
+      ),
+      ...DEAL_QUERIES.map(async ({ part, query }) =>
+        (await searchDeals(query)).map((hit) => toRawDeal(part, hit)).filter((deal): deal is RawDeal => Boolean(deal)),
+      ),
+    ]);
+    const deals = pickDeals(batches.flat()).map(toHomeDeal);
+    const complete = SEARCH_STORES.every((store) => deals.some((deal) => deal.store === store.id));
+    if (deals.length) {
+      cacheSet(CACHE_KEY, deals, complete ? 60 * 60 * 1000 : 5 * 60 * 1000);
+      lastGood = deals;
+    }
+    return deals.length ? deals : lastGood;
+  })().finally(() => {
+    inflight = null;
+  });
+  return lastGood.length ? lastGood : inflight;
 }

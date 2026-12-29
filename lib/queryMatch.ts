@@ -63,7 +63,13 @@ function hasToken(title: string, token: string) {
     return /\b(intel|xeon|pentium|celeron|core ultra)\b/.test(spaced) || /\bi[3579](?:\s|-)?\d{3,5}/.test(spaced);
   }
   if (token === "amd") {
-    return /\b(amd|ryzen|athlon|threadripper)\b/.test(spaced);
+    return /\b(amd|ryzen|athlon|threadripper|radeon|rx)\b/.test(spaced) || /\brx\d{3,4}/.test(spaced);
+  }
+  if (token === "nvidia" || token === "geforce") {
+    return /\b(nvidia|geforce|rtx|gtx)\b/.test(spaced) || /\b(rtx|gtx)\d{3,4}/.test(spaced);
+  }
+  if (token === "radeon") {
+    return /\b(radeon|rx)\b/.test(spaced) || /\brx\d{3,4}/.test(spaced);
   }
   if (token.length <= 2) {
     return spaced.includes(` ${token} `);

@@ -1,3 +1,4 @@
+import { sameFreeProduct } from "./freeSearch";
 import { extractProduct, fold } from "./models";
 import type { Listing, NewOffer, PartId, SortMode } from "./types";
 
@@ -29,7 +30,30 @@ export function cardBestPrice(card: UnifiedCard) {
   return Math.min(used, fresh);
 }
 
-export function unifyResults(part: PartId, listings: Listing[], offers: NewOffer[]): UnifiedCard[] {
+export function unifyResults(part: PartId | null, listings: Listing[], offers: NewOffer[]): UnifiedCard[] {
+  if (!part) {
+    const fresh: UnifiedCard[] = offers.map((offer) => ({ id: offer.id, title: offer.title, image: offer.image, listings: [], offer }));
+    const used: UnifiedCard[] = [];
+    for (const listing of listings) {
+      const match = [...fresh, ...used].find((card) => {
+        const price = cardBestPrice(card);
+        if (price && listing.price && (listing.price / price < 0.35 || listing.price / price > 2.5)) return false;
+        return fold(card.title) === fold(listing.title) || sameFreeProduct(card.offer?.stores[0]?.title || card.title, listing.title);
+      });
+      if (match) {
+        match.listings.push(listing);
+        if (!match.image && listing.image) match.image = listing.image;
+        continue;
+      }
+      used.push({ id: listing.id, title: listing.title, image: listing.image, listings: [listing], offer: null });
+    }
+    const mixed: UnifiedCard[] = [];
+    for (let i = 0; i < Math.max(fresh.length, used.length); i++) {
+      if (fresh[i]) mixed.push(fresh[i]);
+      if (used[i]) mixed.push(used[i]);
+    }
+    return mixed;
+  }
   const cards = new Map<string, UnifiedCard>();
 
   for (const listing of listings) {
@@ -71,7 +95,7 @@ export function unifyResults(part: PartId, listings: Listing[], offers: NewOffer
   return [...cards.values()];
 }
 
-export function sortUnified(cards: UnifiedCard[], sort: SortMode) {
+export function sortUnified(cards: UnifiedCard[], sort: SortMode, keepOrder = false) {
   const copy = [...cards];
   copy.sort((a, b) => {
     if (sort === "price_asc") return (cardBestPrice(a) ?? 9e9) - (cardBestPrice(b) ?? 9e9);
@@ -81,6 +105,7 @@ export function sortUnified(cards: UnifiedCard[], sort: SortMode) {
       const db = Math.min(...b.listings.map((item) => item.distanceKm ?? 9999), 9999);
       if (da !== db) return da - db;
     }
+    if (keepOrder) return 0;
     const usedA = a.listings.length ? 0 : 1;
     const usedB = b.listings.length ? 0 : 1;
     if (usedA !== usedB) return usedA - usedB;
