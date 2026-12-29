@@ -2,6 +2,7 @@
 
 import { fetchOffersStream, OffersError, readApi } from "@/lib/readApi";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BuildStep } from "@/components/BuildStep";
 import { BuildSummary } from "@/components/BuildSummary";
 import { Header } from "@/components/Header";
 import { Icon } from "@/components/Icon";
@@ -433,42 +434,18 @@ export default function BuildPage() {
                   const pick = picks[item.id];
                   const locked = index > frontier;
                   return (
-                    <div
+                    <BuildStep
                       key={item.id}
-                      className={`time-item ${index === step ? "active" : ""} ${pick && !locked ? "done" : ""} ${locked ? "locked" : ""}`}
-                      title={locked ? `Escolha ${PARTS[frontier]?.name} para liberar` : undefined}
-                    >
-                      <button
-                        type="button"
-                        className="time-go"
-                        disabled={locked}
-                        aria-label={locked ? `${item.name} bloqueado` : undefined}
-                        onClick={() => setStep(index)}
-                      >
-                        <PartIcon part={item.id} />
-                        <b>
-                          {locked ? <Icon name="lock" /> : null}
-                          {item.name}
-                        </b>
-                        {pick ? (
-                          <small title={pick.listing.title}>
-                            {pick.listing.source === "new" ? pick.listing.title : pick.listing.priceLabel}
-                          </small>
-                        ) : skipped.includes(item.id) ? (
-                          <small>Pulado</small>
-                        ) : null}
-                      </button>
-                      {pick && !locked ? (
-                        <button
-                          type="button"
-                          className="time-remove"
-                          aria-label={`Remover ${item.name}`}
-                          onClick={() => removePick(item.id)}
-                        >
-                          ×
-                        </button>
-                      ) : null}
-                    </div>
+                      part={item.id}
+                      name={item.name}
+                      pick={pick}
+                      active={index === step}
+                      locked={locked}
+                      skipped={skipped.includes(item.id)}
+                      lockedHint={`Escolha ${PARTS[frontier]?.name} para liberar`}
+                      onOpen={() => setStep(index)}
+                      onRemove={() => removePick(item.id)}
+                    />
                   );
                 })}
                 <div
@@ -482,12 +459,16 @@ export default function BuildPage() {
                     aria-label={buildDone ? undefined : "PC pronto bloqueado"}
                     onClick={() => setStep(PARTS.length)}
                   >
-                    <PartIcon part="pc" />
-                    <b>
-                      {buildDone ? null : <Icon name="lock" />}
-                      PC pronto
-                    </b>
-                    <small>Resumo</small>
+                    <span className="time-thumb">
+                      <PartIcon part="pc" />
+                    </span>
+                    <span className="time-text">
+                      <b>
+                        {buildDone ? null : <Icon name="lock" />}
+                        PC pronto
+                      </b>
+                      <small>Resumo</small>
+                    </span>
                   </button>
                 </div>
               </div>
