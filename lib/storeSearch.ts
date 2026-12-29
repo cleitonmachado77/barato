@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { after } from "next/server";
 import { cacheGet, cacheSet } from "./cache";
-import { catalogProduct, extractProduct, fold, sameProduct, type ProductKey } from "./models";
-import { matchesQuery } from "./queryMatch";
+import { extractProduct, fold, sameProduct } from "./models";
 import { isStoreUrl, safeImage } from "./safeUrl";
 import type { PartId, StoreId } from "./types";
 
@@ -271,7 +270,13 @@ async function searchTerabyte(query: string): Promise<{ ok: boolean; hits: Store
 }
 
 async function searchAmazon(query: string): Promise<{ ok: boolean; hits: StoreHit[] }> {
-  const html = await fetchText("https://www.amazon.com.br/s?k=" + encodeURIComponent(query));
+  const html = await fetchText(
+    "https://www.amazon.com.br/s?k=" + encodeURIComponent(query),
+    false,
+    8000,
+    "",
+    (text) => text.includes("s-search-result"),
+  );
   if (!html) return { ok: false, hits: [] };
   const hits: StoreHit[] = [];
   for (const block of html.split('data-component-type="s-search-result"').slice(1)) {
@@ -397,7 +402,7 @@ export type MercadoResult = { ok: boolean; hits: DealHit[] };
 // área própria para não ser descartada pelo cache geral.
 const MERCADO_TTL = 2 * 60 * 60 * 1000;
 const MERCADO_MAX = 300;
-const MERCADO_WAIT = 12000;
+const MERCADO_WAIT = 7000;
 const mercadoGlobal = globalThis as typeof globalThis & {
   __mercadoCache?: Map<string, { at: number; ttl: number; value: MercadoResult }>;
 };
@@ -542,40 +547,6 @@ function mercadoKeyword(part: PartId, query: string) {
   };
   const [name, present] = prefix[part];
   return present.test(base) ? base : `${name} ${base}`;
-}
-
-// Filtra acessórios e preços muito abaixo dos outros anúncios do mesmo produto.
-function mercadoPartHits(part: PartId, hits: DealHit[]): StoreHit[] {
-  const groups = new Map<string, StoreHit[]>();
-  for (const { oldPrice: _old, ...hit } of hits) {
-    // "Sem cooler" descreve a caixa do processador, não um combo.
-    if (part === "cpu") hit.title = hit.title.replace(/[\s,(\-–]*\b(sem|s\/)\s*cooler\b\)?/gi, "").trim();
-    const text = fold(hit.title);
-    if (part !== "case" && /(cabo|adaptador|conector|extensor|riser|capinha|adesivo|pelicula|chaveiro|miniatura)/.test(text)) continue;
-    if (part === "gpu" && /(suporte|apoio)/.test(text)) continue;
-    if (part === "ram" && /(sodimm|so-dimm|so dimm|notebook|laptop|servidor|\becc\b)/.test(text)) continue;
-    if (part === "ram" || part === "storage") {
-      const capacities = new Set(
-        [...text.replace(/\d\s*x\s*\d{1,2}\s*gb/g, "").matchAll(/(\d+(?:[.,]\d+)?)\s*(?:tb|gb)/g)].map((m) => m[1]),
-      );
-      if (capacities.size > 1) continue;
-    }
-    const product = catalogProduct(part, hit.title);
-    if (!product || hit.price < MIN_STORE_PRICE[part]) continue;
-    groups.set(product.key, [...(groups.get(product.key) || []), hit]);
-  }
-  const kept = new Set<StoreHit>();
-  for (const list of groups.values()) {
-    const prices = list.map((hit) => hit.price).sort((a, b) => a - b);
-    const median = prices[Math.floor(prices.length / 2)];
-    for (const hit of list) if (list.length < 3 || (hit.price >= median * 0.5 && hit.price <= median * 2.5)) kept.add(hit);
-  }
-  return [...groups.values()].flat().filter((hit) => kept.has(hit));
-}
-
-export async function mercadoForPart(part: PartId, query: string): Promise<{ ok: boolean; hits: StoreHit[] } | null> {
-  const result = await searchMercadoLivre(mercadoKeyword(part, query));
-  return result && { ok: result.ok, hits: mercadoPartHits(part, result.hits) };
 }
 
 async function pichauSitemap() {
@@ -879,12 +850,12 @@ function shopeeApiSearch(keyword: string, page: number, extraFields = "", sortTy
     // Disparar variações juntas e aceitar a primeira que responder evita
     // esperar várias tentativas em fila.
     const sorts = [sortType, ...[1, 2, 3].filter((sort) => sort !== sortType)].slice(0, 3);
-    const deadline = Date.now() + 9000;
+    const deadline = Date.now() + 7000;
     for (let round = 0; round < 3 && Date.now() < deadline; round++) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), Math.max(1000, deadline - Date.now()));
       try {
-        const nodes = await Promise.any(sorts.map((sort) => shopeeApiCall(bodyFor(sort, round === 1 ? 40 : 30), ctrl.signal)));
+        const nodes = await Promise.any(sorts.map((sort) => shopeeApiCall(bodyFor(sort, round === 1 ? 30 : 50), ctrl.signal)));
         cacheSet(cacheKey, nodes);
         return nodes;
       } catch {
@@ -1221,150 +1192,192 @@ async function searchTerabytePages(part: PartId, key: string): Promise<{ ok: boo
   return { ok: true, hits };
 }
 
-function remember(found: Partial<Record<StoreId, StoreHit>>, hit: StoreHit | null) {
-  if (!hit || !isStoreUrl(hit.store, hit.url)) return;
-  const current = found[hit.store];
-  if (!current || hit.price < current.price) found[hit.store] = { ...hit, image: safeImage(hit.image) };
+function keepAlive(job: Promise<unknown>) {
+  try {
+    after(() => job);
+  } catch {
+    // Fora de uma requisição, a promessa segue sozinha.
+  }
 }
 
-export interface DiscoveredProduct extends ProductKey {
-  seeds: StoreHit[];
-  stores: number;
+// Espera as lojas só até um limite: o que atrasar continua em segundo
+// plano e abastece o cache da próxima busca.
+async function settleWithin<T>(jobs: Array<Promise<T>>, budgetMs: number, enough: (done: T[]) => boolean) {
+  const done: Array<T | undefined> = jobs.map(() => undefined);
+  const finished = new Set<number>();
+  const all = Promise.all(
+    jobs.map((job, index) =>
+      job.then(
+        (value) => {
+          done[index] = value;
+          finished.add(index);
+        },
+        () => {
+          finished.add(index);
+        },
+      ),
+    ),
+  );
+  const wait = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      void all.then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  await wait(budgetMs);
+  const ready = () => done.filter((value): value is T => value !== undefined);
+  if (finished.size < jobs.length && !enough(ready())) await wait(4000);
+  if (finished.size < jobs.length) keepAlive(all);
+  return { done, complete: finished.size === jobs.length };
 }
 
-// Fase 1 — descoberta em catálogo: para buscas genéricas ("placa de
-// video", "ryzen"), pergunta às próprias lojas o que existe, resolve
-// cada título para o produto canônico e ranqueia por cobertura de lojas.
-// Cache longo (Fase 3): o catálogo muda devagar, a consulta não.
-type MercadoLookup = Promise<{ ok: boolean; hits: StoreHit[] } | null>;
+const CATALOG_BROAD: Record<PartId, string> = {
+  cpu: "processador",
+  motherboard: "placa mae",
+  ram: "memoria ram",
+  gpu: "placa de video",
+  storage: "ssd",
+  psu: "fonte atx",
+  case: "gabinete gamer",
+  cooler: "cooler processador",
+};
 
-// Com o Mercado Livre vindo da ReefAPI, o Bing só complementa as outras lojas.
-async function searchMarketplaces(query: string, mercado: MercadoLookup) {
-  if (!process.env.REEFAPI_API_KEY) return searchBingShopping(query);
-  const [found, bing] = await Promise.all([
-    mercado,
-    searchBingShopping(query, false).catch(() => ({ ok: false, hits: [] as StoreHit[] })),
-  ]);
-  if (!found?.ok) return searchBingShopping(query);
-  return { ok: true, hits: [...found.hits, ...bing.hits] };
+function catalogKeyword(part: PartId, query: string) {
+  const base = mercadoKeyword(part, query);
+  if (part === "cooler" && /^(cooler|coolers|air cooler)$/.test(base)) return "cooler processador";
+  if (part === "psu" && base === "fonte") return "fonte atx";
+  if (part === "case" && base === "gabinete") return "gabinete gamer";
+  if (part === "storage" && /armazenamento/.test(base)) return base.replace(/armazenamento/, "ssd");
+  return base;
 }
 
-export async function discoverProducts(part: PartId, query: string, mercado?: MercadoLookup): Promise<DiscoveredProduct[]> {
-  const cacheKey = `discover-v7:${part}:${fold(query)}`;
-  const cached = cacheGet<DiscoveredProduct[]>(cacheKey);
+function broadKeyword(part: PartId, query: string) {
+  const text = fold(query);
+  if (part === "cpu") return /intel|core|\bi[3579]\b/.test(text) ? "processador intel" : "processador ryzen";
+  if (part === "gpu") return /\brx|radeon|amd/.test(text) ? "placa de video radeon" : /rtx|gtx|nvidia|geforce/.test(text) ? "placa de video geforce" : CATALOG_BROAD.gpu;
+  if (part === "ram") return /ddr5/.test(text) ? "memoria ram ddr5" : "memoria ram ddr4";
+  if (part === "storage") return /\bhdd?\b/.test(text) ? "hd interno" : "ssd nvme";
+  if (part === "cooler" && /water/.test(text)) return "water cooler";
+  return CATALOG_BROAD[part];
+}
+
+async function kabumCatalog(part: PartId, query: string, page = 1): Promise<StoreHit[]> {
+  const result = await fetchKabum(
+    "https://servicespub.prod.api.aws.grupokabum.com.br/catalog/v2/products?query=" +
+      encodeURIComponent(query) +
+      `&page_size=100&page_number=${page}`,
+  );
+  return result.hits
+    .filter((hit) => {
+      if (hit.menu && (!KABUM_MENU[part].test(hit.menu) || /(kit|combo|acessorio|notebook|extern)/.test(hit.menu))) return false;
+      if (part === "cooler" && /\/fan/.test(hit.menu)) return false;
+      return !/\s\+\s/.test(hit.title);
+    })
+    .map(({ menu: _menu, oldPrice: _old, ...hit }) => hit);
+}
+
+// Usa a primeira resposta da Shopee e dá só uma folga curta para a outra.
+async function firstShopee(keywords: string[]) {
+  const results: Array<ShopeeApiNode[] | null> = [];
+  const jobs = keywords.map((keyword) => shopeeApiSearch(keyword, 1).then((nodes) => void results.push(nodes)));
+  const all = Promise.all(jobs);
+  await Promise.race([all, ...jobs.map((job) => job.then(() => (results.some((nodes) => nodes?.length) ? undefined : all)))]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([all, new Promise((resolve) => (timer = setTimeout(resolve, 500)))]);
+  clearTimeout(timer);
+  if (results.length < jobs.length) keepAlive(all);
+  return [...results];
+}
+
+async function shopeeCatalog(part: PartId, keyword: string): Promise<StoreHit[]> {
+  if (!shopeeApiEnabled()) return [];
+  const words = /\s/.test(keyword) ? keyword : `${keyword} ${part === "cpu" ? "amd" : "pc"}`;
+  const keywords = [words];
+  const short = words.replace(/^(processador|placa de video|placa mae|memoria ram|fonte|gabinete|cooler)\s+/, "");
+  if (short !== words && /\s/.test(short)) keywords.push(short);
+  else keywords.push(`${words} novo`);
+  const results = await firstShopee(keywords);
+  const hits: StoreHit[] = [];
+  const seen = new Set<string>();
+  for (const nodes of results) {
+    for (const node of nodes || []) {
+      const title = (node.productName || "").trim();
+      const price = moneyPrice(node.priceMin) || moneyPrice(node.priceMax);
+      const max = moneyPrice(node.priceMax);
+      const url = node.offerLink || node.productLink;
+      if (!title || !price || !url) continue;
+      if (max && max > price * 2) continue;
+      const id = String(node.itemId || url);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      hits.push({ store: "shopee", title, price, url, image: node.imageUrl || null });
+    }
+  }
+  return hits;
+}
+
+function cleanCatalog(hits: StoreHit[]) {
+  const allowed = new Set<StoreId>(["kabum", "mercadolivre", "amazon", "shopee"]);
+  const seen = new Set<string>();
+  const out: StoreHit[] = [];
+  for (const { thumb, ...hit } of hits) {
+    if (!allowed.has(hit.store) || hit.price <= 0 || !isStoreUrl(hit.store, hit.url)) continue;
+    const key = `${hit.store}:${hit.url}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      ...hit,
+      image: safeImage(hit.image) || safeImage(thumb),
+      title: hit.title.replace(/^(an[uú]ncio patrocinado|patrocinado)\s*[-–:]\s*/i, "").replace(/\s+/g, " ").trim(),
+    });
+  }
+  return out;
+}
+
+export interface PartCatalog {
+  hits: StoreHit[];
+  extra: StoreHit[];
+  complete: boolean;
+}
+
+// Uma única rodada em paralelo nas quatro lojas abastece todos os
+// produtos da busca.
+export async function searchPartCatalog(part: PartId, query: string): Promise<PartCatalog> {
+  const keyword = catalogKeyword(part, query);
+  const cacheKey = `catalog-v1:${part}:${keyword}`;
+  const cached = cacheGet<PartCatalog>(cacheKey);
   if (cached) return cached;
 
-  const shopeeKeywords = shopeeApiKeywords(part, query);
-  const [kabum, amazon, bing, shopeeRaw] = await Promise.all([
-    searchKabum(query, part),
-    searchAmazon(query),
-    searchMarketplaces(query, mercado || mercadoForPart(part, query)),
-    shopeeKeywords.length
-      ? fetchShopeeApiHits(part, shopeeKeywords)
-      : Promise.resolve({ hits: [] as StoreHit[], responded: false, failed: false }),
-  ]);
+  const broad = broadKeyword(part, query);
+  const empty = () => [] as StoreHit[];
+  const mercado: Promise<StoreHit[]> = process.env.REEFAPI_API_KEY
+    ? searchMercadoLivre(keyword).then((result) => (result?.hits || []).map(({ oldPrice: _old, ...hit }) => hit))
+    : searchBingShopping(keyword).then((result) => result.hits.filter((hit) => hit.store !== "kabum"));
 
-  const groups = new Map<string, DiscoveredProduct & { hits: number; cheapest: number }>();
-  const addHit = (hit: StoreHit) => {
-    if (!matchesQuery(query, hit.title)) return;
-    const product = catalogProduct(part, hit.title);
-    if (!product || hit.price < MIN_STORE_PRICE[part]) return;
-    const current = groups.get(product.key);
-    if (!current) {
-      groups.set(product.key, { ...product, seeds: [hit], stores: 1, hits: 1, cheapest: hit.price });
-      return;
-    }
-    current.hits += 1;
-    if (!current.seeds.some((seed) => seed.store === hit.store)) current.stores += 1;
-    if (hit.price < current.cheapest) current.cheapest = hit.price;
-    if (!current.seeds.some((seed) => seed.store === hit.store && seed.url === hit.url)) current.seeds.push(hit);
+  const jobs: Array<Promise<StoreHit[]>> = [
+    kabumCatalog(part, keyword).catch(empty),
+    searchAmazon(keyword).then((result) => result.hits, empty),
+    shopeeCatalog(part, keyword).catch(empty),
+    mercado.catch(empty),
+    (broad === keyword ? kabumCatalog(part, keyword, 2) : kabumCatalog(part, broad)).catch(empty),
+  ];
+  const { done, complete } = await settleWithin(jobs, 5500, (ready) => ready.flat().length >= 60);
+  const [kabum = [], amazon = [], shopee = [], ml = [], extra = []] = done;
+  const catalog: PartCatalog = {
+    hits: cleanCatalog([...kabum, ...ml, ...amazon, ...shopee]),
+    extra: cleanCatalog(extra),
+    complete: complete && ml.length > 0 && amazon.length > 0 && (!shopeeApiEnabled() || shopee.length > 0),
   };
-  for (const hit of kabum.hits) addHit(hit);
-  for (const hit of amazon.hits) addHit(hit);
-  for (const hit of bing.hits) if (hit.store !== "kabum") addHit(hit);
-  for (const hit of shopeeRaw.hits) addHit(hit);
-
-  const found = [...groups.values()]
-    .sort((a, b) => b.stores - a.stores || b.hits - a.hits || a.cheapest - b.cheapest)
-    .slice(0, 12)
-    .map(({ hits: _hits, cheapest: _cheapest, ...product }) => product);
-  const withMercado = found.some((product) => product.seeds.some((seed) => seed.store === "mercadolivre"));
-  if (found.length) cacheSet(cacheKey, found, (withMercado ? 2 * 60 : 10) * 60 * 1000);
-  return found;
+  if (catalog.hits.length || catalog.extra.length) {
+    cacheSet(cacheKey, catalog, catalog.complete ? 20 * 60 * 1000 : 45 * 1000);
+  }
+  return catalog;
 }
 
-export async function findStoreOffers(part: PartId, key: string, query: string, seeds: StoreHit[] = [], mercado?: MercadoLookup) {
-  const cacheKey = JSON.stringify({ v: 35, part, key, query });
-  const cached = cacheGet<Partial<Record<StoreId, StoreHit>>>(cacheKey);
-  if (cached) {
-    if (cached.mercadolivre || !mercado) return cached;
-    const extra = await mercado;
-    if (!extra?.ok) return cached;
-    const merged = { ...cached };
-    remember(merged, pickMatch(part, key, extra.hits));
-    return merged;
-  }
-
-  // Só entram lojas com afiliado ativo (KaBuM, Mercado Livre, Amazon e
-  // Shopee). As buscas de Pichau/Terabyte seguem no arquivo para voltarem
-  // quando os códigos de afiliado dessas lojas chegarem.
-  const found: Partial<Record<StoreId, StoreHit>> = {};
-
-  // Sementes da descoberta já são preço fresco de loja para este
-  // produto: cobrindo 2+ lojas, aceita e não busca de novo (a busca ao
-  // vivo de cada produto é a parte lenta da busca genérica).
-  for (const hit of seeds) {
-    if (sameProduct(part, hit.title, key) && hit.price >= MIN_STORE_PRICE[part]) remember(found, hit);
-  }
-  // Uma consulta paga ao Mercado Livre atende todos os produtos da busca.
-  const addMercado = async () => {
-    const ml = mercado ? await mercado : null;
-    if (ml?.ok) remember(found, pickMatch(part, key, ml.hits));
-    return ml;
-  };
-  if (Object.keys(found).length >= 2) {
-    // A busca da KaBuM é rápida, então vale completar mesmo com sementes.
-    const [kabum] = await Promise.all([found.kabum ? null : searchKabum(query, part), addMercado()]);
-    if (kabum) remember(found, pickMatch(part, key, kabum.hits));
-    return found;
-  }
-
-  const none = { ok: true, hits: [] as StoreHit[] };
-  const marketplaces = async () => {
-    const ml = await addMercado();
-    if (found.mercadolivre) return none;
-    return searchBingShopping(query, !ml?.ok);
-  };
-  const [kabum, amazon, bing, shopee] = await Promise.all([
-    found.kabum ? none : searchKabum(query, part),
-    found.amazon ? none : searchAmazon(query),
-    marketplaces(),
-    found.shopee ? none : searchShopee(part, key, query),
-  ]);
-  let complete = kabum.ok && amazon.ok && bing.ok && shopee.ok;
-
-  remember(found, pickMatch(part, key, kabum.hits));
-  remember(found, pickMatch(part, key, amazon.hits));
-  remember(found, pickMatch(part, key, shopee.hits));
-  for (const store of ["mercadolivre", "amazon", "shopee"] as StoreId[]) {
-    if (found[store]) continue;
-    remember(
-      found,
-      pickMatch(
-        part,
-        key,
-        bing.hits.filter((hit) => hit.store === store),
-      ),
-    );
-  }
-
-  // As três fontes são instáveis: se alguma faltar, não guarda o
-  // resultado, para a próxima visita tentar de novo em vez de mostrar
-  // "sem preço" até o cache vencer.
-  if (!found.mercadolivre || !found.amazon || !found.shopee) complete = false;
-  if (complete) cacheSet(cacheKey, found);
-  else if (Object.keys(found).length) cacheSet(cacheKey, found, 3 * 60 * 1000);
-  return found;
+export function minStorePrice(part: PartId) {
+  return MIN_STORE_PRICE[part];
 }
 
 async function fetchShopeeFreeHits(query: string): Promise<StoreHit[]> {
@@ -1372,7 +1385,7 @@ async function fetchShopeeFreeHits(query: string): Promise<StoreHit[]> {
   // A API rejeita buscas de uma palavra só, então termos curtos ganham
   // um complemento neutro.
   const keywords = /\s/.test(base) ? [base, `${base} novo`] : [`${base} novo`, `${base} original`];
-  const results = await Promise.all(keywords.map((keyword) => shopeeApiSearch(keyword, 1)));
+  const results = await firstShopee(keywords);
   const hits: StoreHit[] = [];
   const seen = new Set<string>();
   for (const nodes of results) {
@@ -1395,19 +1408,36 @@ async function fetchShopeeFreeHits(query: string): Promise<StoreHit[]> {
 
 // Busca livre: resultados crus das três lojas para qualquer termo.
 export async function searchFreeStores(query: string): Promise<StoreHit[]> {
-  const cacheKey = `free-v4:${fold(query)}`;
+  const cacheKey = `free-v5:${fold(query)}`;
   const cached = cacheGet<StoreHit[]>(cacheKey);
   if (cached) return cached;
 
-  const mercado: MercadoLookup = searchMercadoLivre(query).then(
+  const mercado = searchMercadoLivre(query).then(
     (result) => result && { ok: result.ok, hits: result.hits.map(({ oldPrice: _old, ...hit }) => hit) },
   );
-  const [kabum, amazon, bing, shopee] = await Promise.all([
-    searchKabum(query).catch(() => ({ ok: false, hits: [] as StoreHit[] })),
-    searchAmazon(query).catch(() => ({ ok: false, hits: [] as StoreHit[] })),
-    searchMarketplaces(query, mercado).catch(() => ({ ok: false, hits: [] as StoreHit[] })),
-    fetchShopeeFreeHits(query).catch(() => [] as StoreHit[]),
-  ]);
+  const none = { ok: false, hits: [] as StoreHit[] };
+  const marketplaces = process.env.REEFAPI_API_KEY
+    ? mercado.then((result) => result || none)
+    : searchBingShopping(query);
+  const settled = await settleWithin<StoreHit[]>(
+    [
+      searchKabum(query).then((result) => result.hits),
+      searchAmazon(query).then((result) => result.hits),
+      marketplaces.then((result) => result.hits),
+      fetchShopeeFreeHits(query),
+      fetchKabum(
+        "https://servicespub.prod.api.aws.grupokabum.com.br/catalog/v2/products?query=" +
+          encodeURIComponent(query) +
+          "&page_size=100&page_number=2",
+      ).then((result) => result.hits.map(({ menu: _menu, oldPrice: _old, ...hit }) => hit)),
+    ],
+    5500,
+    (ready) => ready.flat().length >= 60,
+  );
+  const [kabumHits = [], amazonHits = [], bingHits = [], shopee = [], kabumMore = []] = settled.done;
+  const kabum = { hits: [...kabumHits, ...kabumMore] };
+  const amazon = { hits: amazonHits };
+  const bing = { hits: bingHits };
   const allowed = new Set<StoreId>(["kabum", "mercadolivre", "amazon", "shopee"]);
   const seen = new Set<string>();
   const hits = [...kabum.hits, ...amazon.hits, ...bing.hits.filter((hit) => hit.store !== "kabum"), ...shopee]
@@ -1426,7 +1456,7 @@ export async function searchFreeStores(query: string): Promise<StoreHit[]> {
     }));
 
   const complete = [...allowed].every((store) => hits.some((hit) => hit.store === store));
-  if (hits.length) cacheSet(cacheKey, hits, complete ? 20 * 60 * 1000 : 3 * 60 * 1000);
+  if (hits.length) cacheSet(cacheKey, hits, complete ? 20 * 60 * 1000 : 45 * 1000);
   return hits;
 }
 

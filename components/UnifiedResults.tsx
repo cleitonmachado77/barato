@@ -129,7 +129,7 @@ export function UnifiedResults({
       return card.listings.some((item) => item.source === source) || Boolean(card.offer);
     }),
     sort,
-    !part,
+    true,
   );
 
   const [brand, setBrand] = useState("all");
@@ -155,7 +155,7 @@ export function UnifiedResults({
 
   return (
     <div className="unified-board">
-      {busy && <SearchProgress placeLabel={placeLabel} listingsDone={!loading} />}
+      {busy && <SearchProgress placeLabel={placeLabel} listingsDone={!loading} offersDone={!offersLoading} />}
       {!busy && cards.length === 0 && (
         <div className="empty">Nada nesse filtro. Tenta outro termo ou aumenta o raio.</div>
       )}

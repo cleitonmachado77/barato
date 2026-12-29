@@ -1,5 +1,6 @@
+import { displayTitle, modelOf, sameVariant, variantKey } from "./catalog";
 import { sameFreeProduct } from "./freeSearch";
-import { extractProduct, fold } from "./models";
+import { fold } from "./models";
 import type { Listing, NewOffer, PartId, SortMode } from "./types";
 
 export interface UnifiedCard {
@@ -8,14 +9,6 @@ export interface UnifiedCard {
   image: string | null;
   listings: Listing[];
   offer: NewOffer | null;
-}
-
-function listingKey(part: PartId, listing: Listing) {
-  return extractProduct(part, listing.title)?.key || listing.id;
-}
-
-function offerKey(part: PartId, offer: NewOffer) {
-  return extractProduct(part, offer.title)?.key || extractProduct(part, offer.query)?.key || offer.id;
 }
 
 function cheapest(listings: Listing[]) {
@@ -54,45 +47,56 @@ export function unifyResults(part: PartId | null, listings: Listing[], offers: N
     }
     return mixed;
   }
-  const cards = new Map<string, UnifiedCard>();
+  const fresh: UnifiedCard[] = offers.map((offer) => ({ id: offer.id, title: offer.title, image: offer.image, listings: [], offer }));
+  const byModel = new Map<string, UnifiedCard>();
+  for (const card of fresh) if (card.offer?.modelKey) byModel.set(card.offer.modelKey, card);
+  const variants = fresh
+    .filter((card) => card.offer?.variant)
+    .map((card) => ({ card, key: variantKey(part, card.offer!.stores[0]?.title || card.title) }));
+
+  const used: UnifiedCard[] = [];
+  const usedByModel = new Map<string, UnifiedCard>();
+  const attach = (card: UnifiedCard, listing: Listing) => {
+    card.listings.push(listing);
+    if (!card.image && listing.image) card.image = listing.image;
+  };
 
   for (const listing of listings) {
-    const key = listingKey(part, listing);
-    const product = extractProduct(part, listing.title);
-    const current = cards.get(key);
-    if (!current) {
-      cards.set(key, {
-        id: key,
-        title: product?.label || listing.title,
-        image: listing.image,
-        listings: [listing],
-        offer: null,
-      });
+    const model = modelOf(part, listing.title);
+    const key = variantKey(part, listing.title);
+    const variant = variants.find(({ card, key: other }) => {
+      const price = card.offer?.price;
+      if (price && listing.price && (listing.price / price < 0.35 || listing.price / price > 2)) return false;
+      return sameVariant(other, key);
+    });
+    if (variant) {
+      attach(variant.card, listing);
       continue;
     }
-    current.listings.push(listing);
-    if (!current.image && listing.image) current.image = listing.image;
-  }
-
-  for (const offer of offers) {
-    const key = offerKey(part, offer);
-    const current = cards.get(key);
-    if (!current) {
-      cards.set(key, {
-        id: key,
-        title: offer.title,
-        image: offer.image,
-        listings: [],
-        offer,
-      });
+    const canonical = model ? byModel.get(model.key) || usedByModel.get(model.key) : undefined;
+    if (canonical) {
+      attach(canonical, listing);
       continue;
     }
-    current.offer = offer;
-    current.title = offer.title || current.title;
-    if (offer.image) current.image = offer.image;
+    const card: UnifiedCard = {
+      id: model?.key || listing.id,
+      title: model?.label || displayTitle(listing.title),
+      image: listing.image,
+      listings: [listing],
+      offer: null,
+    };
+    if (model) usedByModel.set(model.key, card);
+    used.push(card);
   }
 
-  return [...cards.values()];
+  // Um anúncio usado a cada dois produtos novos, mantendo a ordem da busca.
+  const mixed: UnifiedCard[] = [];
+  let u = 0;
+  fresh.forEach((card, index) => {
+    if (index % 2 === 0 && u < 12 && used[u]) mixed.push(used[u++]);
+    mixed.push(card);
+  });
+  return [...mixed, ...used.slice(u)];
 }
 
 export function sortUnified(cards: UnifiedCard[], sort: SortMode, keepOrder = false) {

@@ -1,13 +1,22 @@
 import { namesOtherPart } from "./buildSearch";
 import { cacheGet, cacheSet } from "./cache";
-import { filterFree, sameFreeProduct } from "./freeSearch";
-import { extractProduct, fold, type ProductKey } from "./models";
+import {
+  cleanPartTitle,
+  displayTitle,
+  isPartListing,
+  matchesPartQuery,
+  modelOf,
+  partQueryScore,
+  sameVariant,
+  variantKey,
+  type VariantKey,
+} from "./catalog";
+import { filterFree, freeMatchScore, freeTokens, sameFreeProduct } from "./freeSearch";
+import { fold, type ProductKey } from "./models";
 import { PART_MAP } from "./parts";
-import { matchesQuery } from "./queryMatch";
-import { POPULAR_PRODUCTS } from "./popular";
 import { recordPrice } from "./priceHistory";
 import { correctQuery } from "./queryUnderstand";
-import { discoverProducts, findStoreOffers, mercadoForPart, searchFreeStores, type StoreHit } from "./storeSearch";
+import { minStorePrice, searchFreeStores, searchPartCatalog, type StoreHit } from "./storeSearch";
 import { SEARCH_STORES, storeLink } from "./stores";
 import type { NewOffer, OffersResponse, PartId, StoreId, StoreLink } from "./types";
 
@@ -16,208 +25,304 @@ export interface OfferListingInput {
   price?: number | null;
 }
 
+const MIN_RESULTS = 20;
+const MAX_RESULTS = 30;
+
 function money(value: number | null) {
   if (value == null || Number.isNaN(value) || value <= 0) return "Ver preço na loja";
   return value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
-function collectProducts(part: PartId, query: string, listings: OfferListingInput[]) {
-  const groups = new Map<string, ProductKey & { usedPrice: number | null; order: number }>();
-  listings.forEach((listing, index) => {
-    if (!matchesQuery(query, listing.title)) return;
-    const product = extractProduct(part, listing.title);
-    if (!product) return;
-    const current = groups.get(product.key);
-    const price = listing.price && listing.price > 0 ? listing.price : null;
-    if (!current) {
-      groups.set(product.key, { ...product, usedPrice: price, order: index });
-      return;
-    }
-    if (price != null && (current.usedPrice == null || price < current.usedPrice)) current.usedPrice = price;
-  });
-
-  if (!groups.size) {
-    const fromQuery = extractProduct(part, query);
-    if (fromQuery) groups.set(fromQuery.key, { ...fromQuery, usedPrice: null, order: 0 });
-  }
-
-  return [...groups.values()].sort((a, b) => a.order - b.order).slice(0, 20);
+function slug(value: string) {
+  return fold(value).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
-async function mapPool<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>) {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  async function run() {
-    while (next < items.length) {
-      const index = next++;
-      out[index] = await worker(items[index]);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => run()));
-  return out;
+function toStores(hits: StoreHit[], query: string): StoreLink[] {
+  return hits
+    .map((hit) => ({
+      ...storeLink(hit.store, query, hit.url),
+      price: hit.price,
+      priceLabel: money(hit.price),
+      title: hit.title,
+      image: hit.image,
+    }))
+    .sort((a, b) => a.price - b.price);
 }
 
-async function offerFromProduct(
-  part: PartId,
-  product: ProductKey & { usedPrice: number | null; seeds?: StoreHit[] },
-  mercado: ReturnType<typeof mercadoForPart>,
-): Promise<NewOffer> {
-  const hits = await findStoreOffers(part, product.key, product.query, product.seeds || [], mercado);
-  const stores: StoreLink[] = SEARCH_STORES.map((store) => {
-    const hit = hits[store.id];
-    const link = storeLink(store.id, product.query, hit?.url);
-    return {
-      ...link,
-      price: hit?.price ?? null,
-      priceLabel: hit ? money(hit.price) : undefined,
-      title: hit?.title,
-      image: hit?.image ?? null,
-    };
-  });
-
-  // Só preços de loja nova entram na mediana: misturar o usado (bem mais
-  // barato) apagava loja nova legítima de produto antigo/descontinuado.
-  // E só filtra com as 3 lojas precificadas; com 1-2 preços, mostra o que há.
-  const pricedRefs = stores
-    .map((store) => store.price)
-    .filter((price): price is number => price != null && price > 0)
-    .sort((a, b) => a - b);
-  if (pricedRefs.length >= 3) {
-    const median = pricedRefs[Math.floor(pricedRefs.length / 2)];
-    for (const store of stores) {
-      if (store.price == null) continue;
-      // Teto folgado (4x): produto descontinuado tem loja nova cara de
-      // verdade. O corte que importa é o de baixo (variante/acessório).
-      if (store.price < median * 0.45 || store.price > median * 4) {
-        store.price = null;
-        store.priceLabel = undefined;
-      }
-    }
-  }
-
-  // Anúncio isolado do Mercado Livre muito acima da única outra loja.
-  const ml = stores.find((store) => store.id === "mercadolivre");
-  if (pricedRefs.length === 2 && ml?.price && ml.price > pricedRefs[0] * 3) {
-    ml.price = null;
-    ml.priceLabel = undefined;
-  }
-
-  for (const store of stores) {
-    if (store.price != null) recordPrice(product.key, store.id, store.price);
-  }
-
-  const priced = stores.filter((store) => store.price != null).sort((a, b) => (a.price || 0) - (b.price || 0));
-  const cheapest = priced[0] || null;
-  const image = cheapest?.image || stores.find((store) => store.image)?.image || null;
-
+function makeOffer(id: string, title: string, query: string, hits: StoreHit[], extra: Partial<NewOffer> = {}): NewOffer {
+  const stores = toStores(hits, query);
+  const cheapest = stores[0];
+  const price = cheapest.price || 0;
   return {
-    id: `new-${part}-${fold(product.key).replace(/[^a-z0-9]+/g, "-")}`,
-    title: product.label,
-    query: product.query,
-    price: cheapest?.price ?? null,
-    priceLabel: cheapest ? `A partir de ${money(cheapest.price || null)}` : "Ver preço na loja",
-    image,
+    id,
+    title,
+    query,
+    price,
+    priceLabel: stores.length > 1 ? `A partir de ${money(price)}` : money(price),
+    image: cheapest.image || stores.find((store) => store.image)?.image || null,
     stores,
-    usedPrice: product.usedPrice,
-    usedPriceLabel: product.usedPrice ? money(product.usedPrice) : undefined,
-    cheapestStore: (cheapest?.id as StoreId | undefined) || null,
+    cheapestStore: cheapest.id as StoreId,
+    ...extra,
   };
 }
 
-export async function buildOffers(
-  part: PartId,
-  query?: string,
-  listings: OfferListingInput[] = [],
-): Promise<OffersResponse> {
+function median(values: number[]) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
+
+function cheapestPerStore(hits: StoreHit[]) {
+  const best = new Map<StoreId, StoreHit>();
+  for (const hit of hits) {
+    const current = best.get(hit.store);
+    if (!current || hit.price < current.price) best.set(hit.store, hit);
+  }
+  return [...best.values()];
+}
+
+interface Item {
+  hit: StoreHit;
+  model: ProductKey | null;
+  rank: number;
+}
+
+interface Group {
+  key: VariantKey;
+  name: string;
+  lead: Item;
+  hits: StoreHit[];
+}
+
+function interleave<T extends { store: StoreId }>(items: T[]) {
+  const byStore = SEARCH_STORES.map((store) => items.filter((item) => item.store === store.id));
+  const ordered: T[] = [];
+  const longest = Math.max(0, ...byStore.map((list) => list.length));
+  for (let i = 0; i < longest; i++) for (const list of byStore) if (list[i]) ordered.push(list[i]);
+  return ordered;
+}
+
+function prepare(part: PartId, hits: StoreHit[]): Item[] {
+  const floor = minStorePrice(part);
+  const items: Item[] = [];
+  interleave(hits).forEach((raw, rank) => {
+    const hit = { ...raw, title: cleanPartTitle(part, raw.title) };
+    if (hit.price < floor || !isPartListing(part, hit.title)) return;
+    const model = modelOf(part, hit.title);
+    // Processador e placa de vídeo sem modelo reconhecido costumam ser ruído.
+    if ((part === "cpu" || part === "gpu") && !model && !/\b(xeon|athlon|pentium|celeron|gt\s?\d{3,4}|threadripper)\b/i.test(hit.title)) return;
+    items.push({ hit, model, rank });
+  });
+
+  // Descarta preços fora da curva dentro do mesmo modelo.
+  const byModel = new Map<string, number[]>();
+  for (const item of items) {
+    if (!item.model) continue;
+    byModel.set(item.model.key, [...(byModel.get(item.model.key) || []), item.hit.price]);
+  }
+  const medians = new Map([...byModel].filter(([, prices]) => prices.length >= 3).map(([key, prices]) => [key, median(prices)]));
+  return items.filter((item) => {
+    const mid = item.model ? medians.get(item.model.key) : undefined;
+    return !mid || (item.hit.price >= mid * 0.5 && item.hit.price <= mid * 2.5);
+  });
+}
+
+function groupVariants(part: PartId, items: Item[]) {
+  const groups: Group[] = [];
+  for (const item of items) {
+    const key = variantKey(part, item.hit.title);
+    const name = slug(displayTitle(item.hit.title));
+    const group = groups.find((candidate) => {
+      if (candidate.name === name) return true;
+      const ratio = item.hit.price / candidate.lead.hit.price;
+      return ratio > 0.6 && ratio < 1.65 && sameVariant(candidate.key, key);
+    });
+    if (!group) {
+      groups.push({ key, name, lead: item, hits: [item.hit] });
+      continue;
+    }
+    const same = group.hits.findIndex((hit) => hit.store === item.hit.store);
+    if (same === -1) group.hits.push(item.hit);
+    else if (item.hit.price < group.hits[same].price) group.hits[same] = item.hit;
+  }
+  return groups;
+}
+
+// Alterna modelos e marcas para a lista não repetir o mesmo tipo de produto.
+function diversify(groups: Group[]) {
+  const buckets = new Map<string, Group[]>();
+  for (const group of groups) {
+    const id = group.key.model || group.key.brand || group.lead.hit.store;
+    buckets.set(id, [...(buckets.get(id) || []), group]);
+  }
+  const lists = [...buckets.values()];
+  const out: Group[] = [];
+  for (let i = 0; out.length < groups.length; i++) for (const list of lists) if (list[i]) out.push(list[i]);
+  return out;
+}
+
+function modelOffers(part: PartId, items: Item[]) {
+  const byModel = new Map<string, Item[]>();
+  for (const item of items) {
+    if (!item.model) continue;
+    byModel.set(item.model.key, [...(byModel.get(item.model.key) || []), item]);
+  }
+  return [...byModel.values()]
+    .map((list) => {
+      const model = list[0].model!;
+      let hits = cheapestPerStore(list.map((item) => item.hit));
+      if (hits.length >= 3) {
+        const mid = median(hits.map((hit) => hit.price));
+        hits = hits.filter((hit) => hit.price >= mid * 0.45 && hit.price <= mid * 2.2);
+      }
+      const ml = hits.find((hit) => hit.store === "mercadolivre");
+      if (hits.length === 2 && ml && ml.price > Math.min(...hits.map((hit) => hit.price)) * 3) hits = hits.filter((hit) => hit !== ml);
+      return { model, hits, count: list.length, rank: list[0].rank };
+    })
+    .sort((a, b) => b.hits.length - a.hits.length || b.count - a.count || a.rank - b.rank)
+    .map(({ model, hits }) => ({
+      hits,
+      offer: makeOffer(`new-${part}-${slug(model.key)}`, model.label, model.query, hits, { modelKey: model.key }),
+    }));
+}
+
+function variantOffer(part: PartId, group: Group, index: number) {
+  const cheapest = [...group.hits].sort((a, b) => a.price - b.price)[0];
+  const query = group.lead.model?.query || displayTitle(cheapest.title, 60).replace(/…$/, "");
+  return makeOffer(`new-${part}-v${index}-${slug(cheapest.title).slice(0, 40)}`, displayTitle(cheapest.title), query, group.hits, {
+    variant: true,
+  });
+}
+
+function assemble(part: PartId, term: string, items: Item[], limit: number) {
+  const offers: NewOffer[] = [];
+  const used = new Set<string>();
+  const take = (hits: StoreHit[]) => hits.forEach((hit) => used.add(hit.url));
+
+  const models = modelOffers(part, items);
+  const exact = Boolean(modelOf(part, term));
+  // Processadores são iguais em qualquer loja; nas outras peças o modelo
+  // abre a lista e as versões de cada marca completam.
+  const head =
+    part === "cpu"
+      ? models.slice(0, limit)
+      : exact
+        ? models.slice(0, 1)
+        : models.filter((entry, index) => index < 10 && (entry.hits.length > 1 || index < 4));
+  for (const entry of head) {
+    offers.push(entry.offer);
+    take(entry.hits);
+  }
+
+  const rest = items.filter((item) => !used.has(item.hit.url) && (part !== "cpu" || !item.model));
+  const groups = groupVariants(part, rest);
+  const multi = groups.filter((group) => group.hits.length > 1).sort((a, b) => b.hits.length - a.hits.length || a.lead.rank - b.lead.rank);
+  const single = diversify(groups.filter((group) => group.hits.length === 1));
+  const titles = new Set(offers.map((offer) => slug(offer.title)));
+  for (const group of [...multi, ...single]) {
+    if (offers.length >= limit) break;
+    const offer = variantOffer(part, group, offers.length);
+    const title = slug(offer.title);
+    if (titles.has(title)) continue;
+    titles.add(title);
+    offers.push(offer);
+  }
+  return offers;
+}
+
+function relatedItems(part: PartId, term: string, matched: Item[], pool: Item[]) {
+  const seen = new Set(matched.map((item) => item.hit.url));
+  const anchor = matched.length ? median(matched.map((item) => item.hit.price)) : 0;
+  return pool
+    .filter((item) => !seen.has(item.hit.url))
+    .map((item) => {
+      const score = partQueryScore(part, term, item.hit.title);
+      const distance = anchor ? Math.abs(Math.log(item.hit.price / anchor)) : 0;
+      return { item, score, distance };
+    })
+    .sort((a, b) => b.score - b.distance * 0.6 - (a.score - a.distance * 0.6))
+    .map(({ item }) => item);
+}
+
+const offersInflight = new Map<string, Promise<OffersResponse>>();
+
+export async function buildOffers(part: PartId, query?: string, _listings: OfferListingInput[] = []): Promise<OffersResponse> {
   const def = PART_MAP[part];
   // Fase 2: sinônimo e correção de digitação antes de qualquer busca.
   const corrected = correctQuery((query || def.query).trim());
   const term = corrected.query || (query || def.query).trim();
-  const generic = !extractProduct(part, term);
-  type Candidate = ProductKey & { usedPrice: number | null; order: number; seeds?: StoreHit[] };
-  const products: Candidate[] = collectProducts(part, term, listings).slice(0, generic ? 12 : 20);
+  if (namesOtherPart(part, term)) return { offers: [], query: term, part };
 
-  // Fase 1: busca genérica não depende mais só de anúncio usado — o
-  // catálogo das lojas sugere os produtos. Busca exata (modelo) não
-  // ganha vizinhos: continua focada no modelo pedido.
-  const otherPart = namesOtherPart(part, term);
-  const mercado = otherPart ? Promise.resolve(null) : mercadoForPart(part, term).catch(() => null);
-  if (generic && !otherPart) {
-    const discovered = await discoverProducts(part, term, mercado).catch(() => []);
-    for (const item of discovered) {
-      const existing = products.find((product) => product.key === item.key);
-      if (existing) {
-        existing.seeds = item.seeds;
-        continue;
-      }
-      if (products.length >= 12) continue;
-      products.push({ key: item.key, label: item.label, query: item.query, usedPrice: null, order: 100 + products.length, seeds: item.seeds });
-    }
-    // Fase 3: catálogo fraco? Os populares da categoria garantem cobertura.
-    if (products.length < 4) {
-      for (const popularQuery of POPULAR_PRODUCTS[part]) {
-        if (products.length >= 8) break;
-        const product = extractProduct(part, popularQuery);
-        if (!product || products.some((item) => item.key === product.key)) continue;
-        if (!matchesQuery(term, `${product.label} ${product.query}`)) continue;
-        products.push({ ...product, usedPrice: null, order: 200 + products.length });
-      }
-    }
-  }
-
-  const cacheKey = JSON.stringify({
-    v: 41,
-    part,
-    term,
-    products: products.map((item) => [item.key, item.usedPrice]),
-  });
+  const cacheKey = `offers-v43:${part}:${fold(term)}`;
   const cached = cacheGet<OffersResponse>(cacheKey);
   if (cached) return cached;
+  const pending = offersInflight.get(cacheKey);
+  if (pending) return pending;
 
-  // Produto sem preço em nenhuma loja não vira oferta: nada de card
-  // mostrando só "Ver loja".
-  const offers = (await mapPool(products, 6, (product) => offerFromProduct(part, product, mercado))).filter(
-    (offer) => offer.price != null,
-  );
-  if (generic) {
-    // Fase 4 (ranking): em busca genérica, quem está em mais lojas sobe;
-    // desempate pelo menor preço.
-    const coverage = (offer: NewOffer) => offer.stores.filter((store) => store.price != null).length;
-    offers.sort((a, b) => coverage(b) - coverage(a) || (a.price || 0) - (b.price || 0));
-  } else {
-    offers.sort((a, b) => {
-      if (a.price == null && b.price == null) return 0;
-      if (a.price == null) return 1;
-      if (b.price == null) return -1;
-      return a.price - b.price;
-    });
-  }
+  const job = (async () => {
+    const catalog = await searchPartCatalog(part, term);
+    const main = prepare(part, catalog.hits);
+    const known = new Set(main.map((item) => item.hit.url));
+    const extra = prepare(part, catalog.extra).filter((item) => !known.has(item.hit.url));
+    const pool = [...main, ...extra];
+    const matched = pool.filter((item) => matchesPartQuery(part, term, item.hit.title));
 
-  const response: OffersResponse = { offers, query: term, part, correctedQuery: corrected.changed ? term : undefined };
-  const ml = await mercado;
-  cacheSet(cacheKey, response, ml && !ml.ok ? 60 * 1000 : undefined);
-  return response;
-}
+    const offers = assemble(part, term, matched, MAX_RESULTS);
+    if (offers.length < MIN_RESULTS) {
+      const related = relatedItems(part, term, matched, pool);
+      const shown = new Set(offers.map((offer) => offer.modelKey).filter(Boolean));
+      const fill = assemble(
+        part,
+        def.query,
+        related.filter((item) => !item.model || !shown.has(item.model.key)),
+        MIN_RESULTS + 4 - offers.length,
+      );
+      // Mantém os mais próximos da busca na frente.
+      const order = new Map(related.map((item, index) => [item.hit.title, index]));
+      fill.sort((a, b) => (order.get(a.stores[0].title || "") ?? 0) - (order.get(b.stores[0].title || "") ?? 0));
+      for (const offer of fill) offers.push({ ...offer, id: `related-${offer.id}` });
+    }
+    if (offers.length < MIN_RESULTS) {
+      const shownUrls = new Set(offers.flatMap((offer) => offer.stores.map((store) => store.url)));
+      for (const item of [...matched, ...pool]) {
+        if (offers.length >= MIN_RESULTS) break;
+        const url = storeLink(item.hit.store, term, item.hit.url).url;
+        if (shownUrls.has(url)) continue;
+        shownUrls.add(url);
+        offers.push(variantOffer(part, { key: variantKey(part, item.hit.title), name: "", lead: item, hits: [item.hit] }, offers.length));
+      }
+    }
 
-function shortTitle(title: string) {
-  const clean = title.replace(/\s+/g, " ").trim();
-  if (clean.length <= 90) return clean;
-  const cut = clean.slice(0, 90);
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 60)).replace(/[\s,;:|–-]+$/, "")}…`;
+    for (const offer of offers) {
+      if (!offer.modelKey) continue;
+      for (const store of offer.stores) if (store.price != null) recordPrice(offer.modelKey, store.id, store.price);
+    }
+
+    const response: OffersResponse = { offers, query: term, part, correctedQuery: corrected.changed ? term : undefined };
+    if (offers.length) cacheSet(cacheKey, response, catalog.complete ? 20 * 60 * 1000 : 45 * 1000);
+    return response;
+  })().finally(() => offersInflight.delete(cacheKey));
+  offersInflight.set(cacheKey, job);
+  return job;
 }
 
 export async function buildFreeOffers(query: string): Promise<OffersResponse> {
   const term = query.trim().slice(0, 120);
-  const hits = filterFree(term, await searchFreeStores(term));
+  const all = await searchFreeStores(term);
+  const exact = filterFree(term, all, MIN_RESULTS);
+  const tokens = freeTokens(term);
+  const chosen = new Set(exact);
+  const loose =
+    exact.length < MIN_RESULTS * 2 && tokens.length > 1
+      ? all
+          .filter((hit) => !chosen.has(hit) && freeMatchScore(tokens[0], hit.title) === 1)
+          .map((hit) => ({ hit, score: freeMatchScore(term, hit.title) }))
+          .sort((a, b) => b.score - a.score)
+          .map(({ hit }) => hit)
+      : [];
+  const hits = exact;
 
   // Intercala as lojas para nenhuma dominar o começo da lista.
-  const byStore = SEARCH_STORES.map((store) => hits.filter((hit) => hit.store === store.id));
-  const ordered: StoreHit[] = [];
-  const longest = Math.max(0, ...byStore.map((list) => list.length));
-  for (let i = 0; i < longest; i++) {
-    for (const list of byStore) if (list[i]) ordered.push(list[i]);
-  }
-
+  const ordered = interleave(hits);
   const groups: StoreHit[][] = [];
   for (const hit of ordered) {
     const group = groups.find((items) => {
@@ -237,32 +342,16 @@ export async function buildFreeOffers(query: string): Promise<OffersResponse> {
   const ranked = groups
     .map((items, index) => ({ items, index }))
     .sort((a, b) => b.items.length - a.items.length || a.index - b.index)
-    .slice(0, 18)
+    .slice(0, MAX_RESULTS)
     .map(({ items }) => items);
+  for (const hit of loose) {
+    if (ranked.length >= MIN_RESULTS + 4) break;
+    if (ranked.some((items) => sameFreeProduct(items[0].title, hit.title))) continue;
+    ranked.push([hit]);
+  }
 
-  const offers: NewOffer[] = ranked.map((items, index) => {
-    const stores = items
-      .map((hit) => ({
-        ...storeLink(hit.store, term, hit.url),
-        price: hit.price,
-        priceLabel: money(hit.price),
-        title: hit.title,
-        image: hit.image,
-      }))
-      .sort((a, b) => a.price - b.price);
-    const cheapest = stores[0];
-    const image = cheapest.image || stores.find((store) => store.image)?.image || null;
-    return {
-      id: `free-${index}-${fold(items[0].title).replace(/[^a-z0-9]+/g, "-").slice(0, 40)}`,
-      title: shortTitle(items[0].title),
-      query: term,
-      price: cheapest.price,
-      priceLabel: stores.length > 1 ? `A partir de ${money(cheapest.price)}` : money(cheapest.price),
-      image,
-      stores,
-      cheapestStore: cheapest.id,
-    };
-  });
-
+  const offers: NewOffer[] = ranked.map((items, index) =>
+    makeOffer(`free-${index}-${slug(items[0].title).slice(0, 40)}`, displayTitle(items[0].title, 90), term, items),
+  );
   return { offers, query: term, part: null };
 }

@@ -87,6 +87,8 @@ export interface NewOffer {
   usedPrice?: number | null;
   usedPriceLabel?: string;
   cheapestStore?: StoreId | null;
+  modelKey?: string;
+  variant?: boolean;
 }
 
 export interface OffersResponse {

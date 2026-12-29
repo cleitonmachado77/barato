@@ -37,7 +37,7 @@ export function offerToListing(offer: NewOffer, chosen?: StoreLink) {
   return {
     id: chosen ? `${offer.id}:${chosen.id}` : offer.id,
     source: "new" as const,
-    title: offer.title,
+    title: offer.variant && primary?.title ? primary.title : offer.title,
     price: primary?.price ?? offer.price,
     priceLabel: primary?.priceLabel || offer.priceLabel,
     image: offer.image,

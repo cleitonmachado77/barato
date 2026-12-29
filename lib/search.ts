@@ -3,7 +3,7 @@ import { fold } from "./fold";
 import { filterFree } from "./freeSearch";
 import { isRelevant, PART_MAP } from "./parts";
 import { correctQuery } from "./queryUnderstand";
-import { matchesQuery } from "./queryMatch";
+import { isPartListing, matchesPartQuery } from "./catalog";
 import { searchFacebookLobstr, searchOlx } from "./providers";
 import { isSourceUrl, safeImage } from "./safeUrl";
 import { sortListings } from "./sort";
@@ -63,7 +63,7 @@ export async function searchParts(opts: SearchOptions): Promise<SearchResponse> 
   const query = part ? correctQuery((opts.query || PART_MAP[part].query).trim()).query : (opts.query || "").trim();
   const sources = opts.sources?.length ? opts.sources : (["facebook", "olx"] as const);
   const cacheKey = JSON.stringify({
-    v: 16,
+    v: 17,
     part: opts.part,
     query: fold(query),
     city: opts.place.label,
@@ -121,7 +121,8 @@ async function runSearch(
     if (junk.test(item.title)) return false;
     if (part) {
       if (!isRelevant(part, item.title)) return false;
-      if (!matchesQuery(query, item.title)) return false;
+      if ((part === "case" || part === "cooler") && !isPartListing(part, item.title.replace(/\b(usad[oa]s?|seminov[oa]s?)\b/gi, ""))) return false;
+      if (!matchesPartQuery(part, query, item.title)) return false;
     }
     if (opts.maxPrice && item.price != null && item.price > opts.maxPrice) return false;
     if (item.distanceKm != null) {
@@ -140,7 +141,7 @@ async function runSearch(
         seen.add(key);
         return true;
       })
-      .slice(0, 12);
+      .slice(0, 24);
   }
 
   const response: SearchResponse = {
@@ -163,6 +164,6 @@ async function runSearch(
     cached: false,
   };
 
-  cacheSet(cacheKey, response);
+  cacheSet(cacheKey, response, wantOlx && olxResult.status === "rejected" ? 60 * 1000 : undefined);
   return response;
 }

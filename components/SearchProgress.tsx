@@ -11,7 +11,15 @@ const STORE_STEPS = [
 
 type StepState = "done" | "active" | "pending";
 
-export function SearchProgress({ placeLabel, listingsDone }: { placeLabel: string; listingsDone: boolean }) {
+export function SearchProgress({
+  placeLabel,
+  listingsDone,
+  offersDone = false,
+}: {
+  placeLabel: string;
+  listingsDone: boolean;
+  offersDone?: boolean;
+}) {
   const [progress, setProgress] = useState(6);
 
   // A barra anda até perto do fim e só "completa" quando os resultados
@@ -19,13 +27,13 @@ export function SearchProgress({ placeLabel, listingsDone }: { placeLabel: strin
   useEffect(() => {
     const timer = setInterval(() => {
       setProgress((value) => {
-        const cap = listingsDone ? 94 : 22;
+        const cap = listingsDone || offersDone ? 94 : 80;
         if (value >= cap) return value;
         return Math.min(cap, value + (cap - value) * 0.05 + 0.3);
       });
     }, 140);
     return () => clearInterval(timer);
-  }, [listingsDone]);
+  }, [listingsDone, offersDone]);
 
   const steps: Array<{ id: string; name: string; logo: string | null; state: StepState }> = [
     {
@@ -39,7 +47,7 @@ export function SearchProgress({ placeLabel, listingsDone }: { placeLabel: strin
       id: store.id,
       name: store.name,
       logo: store.logo as string | null,
-      state: (listingsDone ? "active" : "pending") as StepState,
+      state: (offersDone ? "done" : "active") as StepState,
     })),
   ];
 

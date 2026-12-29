@@ -188,7 +188,27 @@ export default function BuildPage() {
     setBlockedQuery(false);
     setLoading(true);
     setOffersLoading(true);
-    let listings: SearchResponse["listings"] = [];
+    const offersJob = (async () => {
+      try {
+        const res = await fetch("/api/offers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            part: part.id,
+            query: nextQuery,
+          }),
+        });
+        const json = await readApi(res);
+        if (id !== searchId.current) return;
+        if (res.status === 429) setError(json.error || "Muitas buscas em pouco tempo.");
+        if (!res.ok) throw new Error(json.error || "Ofertas falharam");
+        setOffers((json as OffersResponse).offers || []);
+      } catch {
+        if (id === searchId.current) setOffers([]);
+      } finally {
+        if (id === searchId.current) setOffersLoading(false);
+      }
+    })();
     try {
       const res = await fetch("/api/listings", {
         method: "POST",
@@ -210,9 +230,7 @@ export default function BuildPage() {
       const json = await readApi(res);
       if (id !== searchId.current) return;
       if (!res.ok) throw new Error(json.error || "Busca falhou");
-      const data = json as SearchResponse;
-      listings = data.listings || [];
-      setData(data);
+      setData(json as SearchResponse);
     } catch (err) {
       if (id !== searchId.current) return;
       setError(err instanceof Error ? err.message : "Busca falhou");
@@ -220,26 +238,7 @@ export default function BuildPage() {
     } finally {
       if (id === searchId.current) setLoading(false);
     }
-    try {
-      const res = await fetch("/api/offers", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          part: part.id,
-          query: nextQuery,
-          listings: listings.map((item) => ({ title: item.title, price: item.price })),
-        }),
-      });
-      const json = await readApi(res);
-      if (id !== searchId.current) return;
-      if (res.status === 429) setError(json.error || "Muitas buscas em pouco tempo.");
-      if (!res.ok) throw new Error(json.error || "Ofertas falharam");
-      setOffers((json as OffersResponse).offers || []);
-    } catch {
-      if (id === searchId.current) setOffers([]);
-    } finally {
-      if (id === searchId.current) setOffersLoading(false);
-    }
+    await offersJob;
   }
 
   useEffect(() => {

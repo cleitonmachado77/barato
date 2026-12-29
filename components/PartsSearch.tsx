@@ -204,8 +204,6 @@ export function PartsSearch({
     setData(null);
     setError("");
     setCorrectedQuery("");
-    let listings: SearchResponse["listings"] = [];
-
     const fetchOffers = async (body: object) => {
       const res = await fetch("/api/offers", {
         method: "POST",
@@ -217,8 +215,26 @@ export function PartsSearch({
       if (!res.ok) throw new Error(json.error || "Ofertas falharam");
       return json as OffersResponse;
     };
-    // A busca livre não depende dos anúncios usados, então roda em paralelo.
-    const early = part ? null : fetchOffers({ free: true, query: nextQuery }).catch(() => null);
+    // Lojas e anúncios usados são buscados ao mesmo tempo.
+    const offersJob = (async () => {
+      try {
+        let response: OffersResponse | null = await fetchOffers({ ...target, query: nextQuery }).catch(() => null);
+        if (stale()) return;
+        // Peça conhecida sem oferta no catálogo: tenta a busca livre.
+        if (part && !response?.offers?.length) {
+          const fallback = await fetchOffers({ free: true, query: nextQuery }).catch(() => null);
+          if (stale()) return;
+          if (fallback?.offers?.length) {
+            response = fallback;
+            setResultPart(null);
+          }
+        }
+        setOffers(response?.offers || []);
+        setCorrectedQuery(response?.correctedQuery || "");
+      } finally {
+        if (!stale()) setOffersLoading(false);
+      }
+    })();
 
     try {
       const res = await fetch("/api/listings", {
@@ -241,9 +257,7 @@ export function PartsSearch({
       const json = await readApi(res);
       if (stale()) return;
       if (!res.ok) throw new Error(json.error || "Busca falhou");
-      const data = json as SearchResponse;
-      listings = data.listings || [];
-      setData(data);
+      setData(json as SearchResponse);
     } catch (err) {
       if (stale()) return;
       setError(err instanceof Error ? err.message : "Busca falhou");
@@ -251,33 +265,7 @@ export function PartsSearch({
     } finally {
       if (!stale()) setLoading(false);
     }
-    try {
-      let response = early
-        ? await early
-        : await fetchOffers({
-            part,
-            query: nextQuery,
-            listings: listings.map((item) => ({ title: item.title, price: item.price })),
-          });
-      if (stale()) return;
-      // Peça conhecida sem oferta no catálogo: tenta a busca livre.
-      if (part && !response?.offers?.length) {
-        const fallback = await fetchOffers({ free: true, query: nextQuery }).catch(() => null);
-        if (stale()) return;
-        if (fallback?.offers?.length) {
-          response = fallback;
-          setResultPart(null);
-        }
-      }
-      setOffers(response?.offers || []);
-      setCorrectedQuery(response?.correctedQuery || "");
-    } catch {
-      if (stale()) return;
-      setOffers([]);
-      setCorrectedQuery("");
-    } finally {
-      if (!stale()) setOffersLoading(false);
-    }
+    await offersJob;
   }
 
   useEffect(() => {

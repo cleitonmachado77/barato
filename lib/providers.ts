@@ -1,3 +1,4 @@
+import { cacheGet, cacheSet } from "./cache";
 import { cityCoords, haversineKm } from "./cities";
 import { municipalityCoords } from "./municipios";
 import type { Listing, Place } from "./types";
@@ -42,6 +43,8 @@ async function fetchJson(url: string, init: RequestInit, timeoutMs = 55000) {
   }
 }
 
+let lobstrPausedUntil = 0;
+
 export async function searchFacebookLobstr(opts: {
   query: string;
   place: Place;
@@ -50,6 +53,7 @@ export async function searchFacebookLobstr(opts: {
 }): Promise<Listing[]> {
   const key = process.env.LOBSTR_API_KEY;
   if (!key) throw new Error("LOBSTR_API_KEY ausente");
+  if (Date.now() < lobstrPausedUntil) throw new Error("Lobstr indisponível");
 
   const body = {
     source: "facebook_marketplace",
@@ -73,7 +77,7 @@ export async function searchFacebookLobstr(opts: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
-  });
+  }, 15000);
 
   if (!result.ok && ![401, 402, 403, 429].includes(result.status)) {
     const fallback = {
@@ -87,9 +91,10 @@ export async function searchFacebookLobstr(opts: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(fallback),
-    });
+    }, 10000);
   }
 
+  if ([401, 402, 403].includes(result.status)) lobstrPausedUntil = Date.now() + 10 * 60 * 1000;
   if (!result.ok) {
     const err = result.data as { error?: { message?: string } };
     throw new Error(err?.error?.message || `Lobstr ${result.status}`);
@@ -174,15 +179,23 @@ export async function searchOlx(opts: {
     }),
   };
 
-  let result = await fetchJson(`${REEF}/olx/v1/search`, init, 25000);
-  if (!result.ok && result.status >= 500) {
-    await new Promise((r) => setTimeout(r, 800));
-    result = await fetchJson(`${REEF}/olx/v1/search`, init, 25000);
-  }
-  const payload = result.data as { ok?: boolean; data?: { offers?: ReefOlxOffer[] }; error?: { message?: string } } | null;
-  const offers = payload?.data?.offers;
-  if (!result.ok || !payload?.ok || !Array.isArray(offers)) {
-    throw new Error(payload?.error?.message || `ReefAPI OLX ${result.status}`);
+  // A OLX é consultada por estado: mudar o raio ou a cidade do mesmo
+  // estado reaproveita a resposta.
+  const cacheKey = `olx:${String(init.body).toLowerCase()}`;
+  let offers = cacheGet<ReefOlxOffer[]>(cacheKey);
+  if (!offers) {
+    let result = await fetchJson(`${REEF}/olx/v1/search`, init, 12000);
+    if (!result.ok && result.status >= 500) {
+      await new Promise((r) => setTimeout(r, 400));
+      result = await fetchJson(`${REEF}/olx/v1/search`, init, 8000);
+    }
+    const payload = result.data as { ok?: boolean; data?: { offers?: ReefOlxOffer[] }; error?: { message?: string } } | null;
+    const found = payload?.data?.offers;
+    if (!result.ok || !payload?.ok || !Array.isArray(found)) {
+      throw new Error(payload?.error?.message || `ReefAPI OLX ${result.status}`);
+    }
+    offers = found;
+    cacheSet(cacheKey, found);
   }
 
   return offers
