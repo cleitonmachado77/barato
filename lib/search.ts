@@ -4,7 +4,7 @@ import { filterFree } from "./freeSearch";
 import { isRelevant, PART_MAP } from "./parts";
 import { correctQuery } from "./queryUnderstand";
 import { matchesQuery } from "./queryMatch";
-import { searchFacebookLobstr, searchFacebookPiloterr, searchOlx } from "./providers";
+import { searchFacebookLobstr, searchOlx } from "./providers";
 import { isSourceUrl, safeImage } from "./safeUrl";
 import { sortListings } from "./sort";
 import type { Listing, PartId, Place, SearchResponse, SortMode } from "./types";
@@ -63,7 +63,7 @@ export async function searchParts(opts: SearchOptions): Promise<SearchResponse> 
   const query = part ? correctQuery((opts.query || PART_MAP[part].query).trim()).query : (opts.query || "").trim();
   const sources = opts.sources?.length ? opts.sources : (["facebook", "olx"] as const);
   const cacheKey = JSON.stringify({
-    v: 13,
+    v: 16,
     part: opts.part,
     query: fold(query),
     city: opts.place.label,
@@ -106,17 +106,6 @@ async function runSearch(
           place: opts.place,
           radiusKm: opts.radiusKm,
           maxPrice: opts.maxPrice,
-        }).catch(async (err) => {
-          try {
-            return await searchFacebookPiloterr({
-              query,
-              place: opts.place,
-              radiusKm: opts.radiusKm,
-              maxPrice: opts.maxPrice,
-            });
-          } catch {
-            throw err;
-          }
         })
       : Promise.resolve([] as Listing[]),
     wantOlx

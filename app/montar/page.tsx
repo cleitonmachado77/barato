@@ -86,8 +86,11 @@ export default function BuildPage() {
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE);
-      if (!raw) return;
-      const saved = JSON.parse(raw) as Saved;
+      const saved = (raw ? JSON.parse(raw) : null) as Saved | null;
+      if (!saved) {
+        setHydrated(true);
+        return;
+      }
       if (saved.place) {
         setPlace(saved.place);
         setCityDraft(saved.place.city);

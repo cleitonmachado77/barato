@@ -7,7 +7,7 @@ import { matchesQuery } from "./queryMatch";
 import { POPULAR_PRODUCTS } from "./popular";
 import { recordPrice } from "./priceHistory";
 import { correctQuery } from "./queryUnderstand";
-import { discoverProducts, findStoreOffers, searchFreeStores, type StoreHit } from "./storeSearch";
+import { discoverProducts, findStoreOffers, mercadoForPart, searchFreeStores, type StoreHit } from "./storeSearch";
 import { SEARCH_STORES, storeLink } from "./stores";
 import type { NewOffer, OffersResponse, PartId, StoreId, StoreLink } from "./types";
 
@@ -60,8 +60,9 @@ async function mapPool<T, R>(items: T[], limit: number, worker: (item: T) => Pro
 async function offerFromProduct(
   part: PartId,
   product: ProductKey & { usedPrice: number | null; seeds?: StoreHit[] },
+  mercado: ReturnType<typeof mercadoForPart>,
 ): Promise<NewOffer> {
-  const hits = await findStoreOffers(part, product.key, product.query, product.seeds || []);
+  const hits = await findStoreOffers(part, product.key, product.query, product.seeds || [], mercado);
   const stores: StoreLink[] = SEARCH_STORES.map((store) => {
     const hit = hits[store.id];
     const link = storeLink(store.id, product.query, hit?.url);
@@ -92,6 +93,13 @@ async function offerFromProduct(
         store.priceLabel = undefined;
       }
     }
+  }
+
+  // Anúncio isolado do Mercado Livre muito acima da única outra loja.
+  const ml = stores.find((store) => store.id === "mercadolivre");
+  if (pricedRefs.length === 2 && ml?.price && ml.price > pricedRefs[0] * 3) {
+    ml.price = null;
+    ml.priceLabel = undefined;
   }
 
   for (const store of stores) {
@@ -132,8 +140,10 @@ export async function buildOffers(
   // Fase 1: busca genérica não depende mais só de anúncio usado — o
   // catálogo das lojas sugere os produtos. Busca exata (modelo) não
   // ganha vizinhos: continua focada no modelo pedido.
-  if (generic && !namesOtherPart(part, term)) {
-    const discovered = await discoverProducts(part, term).catch(() => []);
+  const otherPart = namesOtherPart(part, term);
+  const mercado = otherPart ? Promise.resolve(null) : mercadoForPart(part, term).catch(() => null);
+  if (generic && !otherPart) {
+    const discovered = await discoverProducts(part, term, mercado).catch(() => []);
     for (const item of discovered) {
       const existing = products.find((product) => product.key === item.key);
       if (existing) {
@@ -156,7 +166,7 @@ export async function buildOffers(
   }
 
   const cacheKey = JSON.stringify({
-    v: 39,
+    v: 41,
     part,
     term,
     products: products.map((item) => [item.key, item.usedPrice]),
@@ -166,7 +176,7 @@ export async function buildOffers(
 
   // Produto sem preço em nenhuma loja não vira oferta: nada de card
   // mostrando só "Ver loja".
-  const offers = (await mapPool(products, 6, (product) => offerFromProduct(part, product))).filter(
+  const offers = (await mapPool(products, 6, (product) => offerFromProduct(part, product, mercado))).filter(
     (offer) => offer.price != null,
   );
   if (generic) {
@@ -184,7 +194,8 @@ export async function buildOffers(
   }
 
   const response: OffersResponse = { offers, query: term, part, correctedQuery: corrected.changed ? term : undefined };
-  cacheSet(cacheKey, response);
+  const ml = await mercado;
+  cacheSet(cacheKey, response, ml && !ml.ok ? 60 * 1000 : undefined);
   return response;
 }
 

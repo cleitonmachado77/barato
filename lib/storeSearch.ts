@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { after } from "next/server";
 import { cacheGet, cacheSet } from "./cache";
 import { catalogProduct, extractProduct, fold, sameProduct, type ProductKey } from "./models";
 import { matchesQuery } from "./queryMatch";
@@ -352,11 +353,12 @@ function parseBingShopping(html: string): StoreHit[] {
   return hits;
 }
 
-async function searchBingShopping(query: string): Promise<{ ok: boolean; hits: StoreHit[] }> {
+async function searchBingShopping(query: string, needMercado = true): Promise<{ ok: boolean; hits: StoreHit[] }> {
   const url = "https://www.bing.com/shop?q=" + encodeURIComponent(query) + "&cc=BR&setlang=pt-BR&mkt=pt-BR";
   const html = await fetchText(url);
   const hits = html ? parseBingShopping(html) : [];
   let ok = Boolean(html && (html.includes("br-gOffCard") || html.includes("br-price")));
+  if (!needMercado) return { ok, hits: hits.filter((hit) => hit.store !== "mercadolivre") };
 
   // Datacenter IPs often get a Bing page without shopping cards (notably no
   // Mercado Livre sellers). Retrying as a real Chrome browser usually
@@ -379,6 +381,201 @@ async function searchBingShopping(query: string): Promise<{ ok: boolean; hits: S
   // segunda passada com cache separado costuma trazer o card com preço.
   if (!hits.some((hit) => hit.store === "mercadolivre")) await mergeImpersonated("ml-retry");
   return { ok, hits };
+}
+
+interface ReefItem {
+  title?: string;
+  permalink?: string;
+  price?: { current?: number | string; previous?: number | string | null; currency?: string };
+  is_advertising?: boolean;
+  picture?: string | null;
+}
+
+export type MercadoResult = { ok: boolean; hits: DealHit[] };
+
+// Cada consulta à ReefAPI custa créditos: guarda por mais tempo, numa
+// área própria para não ser descartada pelo cache geral.
+const MERCADO_TTL = 2 * 60 * 60 * 1000;
+const MERCADO_MAX = 300;
+const MERCADO_WAIT = 12000;
+const mercadoGlobal = globalThis as typeof globalThis & {
+  __mercadoCache?: Map<string, { at: number; ttl: number; value: MercadoResult }>;
+};
+const mercadoCache: Map<string, { at: number; ttl: number; value: MercadoResult }> = (mercadoGlobal.__mercadoCache ??= new Map());
+const mercadoInflight = new Map<string, Promise<MercadoResult>>();
+let mercadoCalls: number[] = [];
+let mercadoPausedUntil = 0;
+
+function mercadoKey(query: string) {
+  return fold(query).replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+function cachedMercado(key: string) {
+  const entry = mercadoCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.at > entry.ttl) {
+    mercadoCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function storeMercado(key: string, value: MercadoResult, ttl: number) {
+  mercadoCache.delete(key);
+  mercadoCache.set(key, { at: Date.now(), ttl, value });
+  for (const id of mercadoCache.keys()) {
+    if (mercadoCache.size <= MERCADO_MAX) break;
+    mercadoCache.delete(id);
+  }
+}
+
+function mercadoHit(item: ReefItem): DealHit | null {
+  if (!item || item.is_advertising || typeof item.title !== "string" || typeof item.permalink !== "string") return null;
+  const title = item.title.replace(/\s+/g, " ").trim();
+  const price = moneyPrice(item.price?.current);
+  if (!title || !price || (item.price?.currency && item.price.currency !== "BRL")) return null;
+  if (!isStoreUrl("mercadolivre", item.permalink)) return null;
+  const url = new URL(cleanUrl(item.permalink));
+  // Só anúncios do Brasil e links diretos de produto.
+  if (!url.hostname.endsWith("mercadolivre.com.br") || url.hostname.startsWith("click")) return null;
+  if (/(open\s*box|\busad[oa]s?\b|seminov|recondicionad|refurbish|defeito|sucata|retirada de pecas)/.test(fold(title))) return null;
+  const previous = moneyPrice(item.price?.previous);
+  return {
+    store: "mercadolivre",
+    title,
+    price,
+    oldPrice: previous && previous > price ? previous : null,
+    url: url.toString(),
+    image: safeImage(item.picture),
+  };
+}
+
+async function fetchMercado(key: string, apiKey: string): Promise<MercadoResult> {
+  const failed = { ok: false, hits: [] };
+  try {
+    const res = await fetch("https://api.reefapi.com/mercadolibre/v1/search", {
+      method: "POST",
+      headers: { "x-api-key": apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ query: key, site_id: "MLB" }),
+      signal: AbortSignal.timeout(45000),
+      cache: "no-store",
+    });
+    if (res.status === 401 || res.status === 402 || res.status === 403) {
+      mercadoPausedUntil = Date.now() + 15 * 60 * 1000;
+      console.error("[mercado]", res.status);
+      return failed;
+    }
+    const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: { items?: ReefItem[] } } | null;
+    const items = json?.data?.items;
+    if (!res.ok || !json?.ok || !Array.isArray(items)) {
+      console.error("[mercado]", res.status);
+      storeMercado(key, failed, 60 * 1000);
+      return failed;
+    }
+    const seen = new Set<string>();
+    const hits: DealHit[] = [];
+    for (const item of items) {
+      const hit = mercadoHit(item);
+      if (!hit || seen.has(hit.url)) continue;
+      seen.add(hit.url);
+      hits.push(hit);
+    }
+    const value = { ok: true, hits };
+    storeMercado(key, value, MERCADO_TTL);
+    return value;
+  } catch (error) {
+    console.error("[mercado]", error instanceof Error ? error.name : "erro");
+    storeMercado(key, failed, 60 * 1000);
+    return failed;
+  }
+}
+
+// Busca no Mercado Livre pela ReefAPI. Devolve null quando a chave não
+// está configurada, para o Bing continuar como fonte.
+export async function searchMercadoLivre(query: string): Promise<MercadoResult | null> {
+  const apiKey = process.env.REEFAPI_API_KEY;
+  const key = mercadoKey(query);
+  if (!apiKey || !key) return null;
+  const cached = cachedMercado(key);
+  if (cached) return cached;
+
+  let job = mercadoInflight.get(key);
+  if (!job) {
+    const now = Date.now();
+    mercadoCalls = mercadoCalls.filter((at) => now - at < 60 * 60 * 1000);
+    const lastMinute = mercadoCalls.filter((at) => now - at < 60 * 1000).length;
+    if (now < mercadoPausedUntil || lastMinute >= 20 || mercadoCalls.length >= 150) return { ok: false, hits: [] };
+    mercadoCalls.push(now);
+    job = fetchMercado(key, apiKey).finally(() => mercadoInflight.delete(key));
+    mercadoInflight.set(key, job);
+  }
+
+  // Uma resposta lenta não segura a busca: ela termina em segundo plano
+  // e fica no cache para a próxima visita.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), MERCADO_WAIT);
+  });
+  const result = await Promise.race([job, late]);
+  clearTimeout(timer);
+  if (result) return result;
+  const pending = job;
+  try {
+    after(() => pending);
+  } catch {
+    // Fora de uma requisição, a promessa segue sozinha.
+  }
+  return { ok: false, hits: [] };
+}
+
+function mercadoKeyword(part: PartId, query: string) {
+  const base = mercadoKey(query);
+  const prefix: Record<PartId, [string, RegExp]> = {
+    cpu: ["processador", /processador|\bcpu\b/],
+    gpu: ["placa de video", /placa|\bgpu\b/],
+    motherboard: ["placa mae", /placa|motherboard/],
+    ram: ["memoria ram", /memoria|\bram\b/],
+    storage: ["ssd", /\b(ssd|hd|hdd|armazenamento)\b/],
+    psu: ["fonte", /fonte|\bpsu\b/],
+    case: ["gabinete", /gabinete/],
+    cooler: ["cooler", /cooler|dissipador/],
+  };
+  const [name, present] = prefix[part];
+  return present.test(base) ? base : `${name} ${base}`;
+}
+
+// Filtra acessórios e preços muito abaixo dos outros anúncios do mesmo produto.
+function mercadoPartHits(part: PartId, hits: DealHit[]): StoreHit[] {
+  const groups = new Map<string, StoreHit[]>();
+  for (const { oldPrice: _old, ...hit } of hits) {
+    // "Sem cooler" descreve a caixa do processador, não um combo.
+    if (part === "cpu") hit.title = hit.title.replace(/[\s,(\-–]*\b(sem|s\/)\s*cooler\b\)?/gi, "").trim();
+    const text = fold(hit.title);
+    if (part !== "case" && /(cabo|adaptador|conector|extensor|riser|capinha|adesivo|pelicula|chaveiro|miniatura)/.test(text)) continue;
+    if (part === "gpu" && /(suporte|apoio)/.test(text)) continue;
+    if (part === "ram" && /(sodimm|so-dimm|so dimm|notebook|laptop|servidor|\becc\b)/.test(text)) continue;
+    if (part === "ram" || part === "storage") {
+      const capacities = new Set(
+        [...text.replace(/\d\s*x\s*\d{1,2}\s*gb/g, "").matchAll(/(\d+(?:[.,]\d+)?)\s*(?:tb|gb)/g)].map((m) => m[1]),
+      );
+      if (capacities.size > 1) continue;
+    }
+    const product = catalogProduct(part, hit.title);
+    if (!product || hit.price < MIN_STORE_PRICE[part]) continue;
+    groups.set(product.key, [...(groups.get(product.key) || []), hit]);
+  }
+  const kept = new Set<StoreHit>();
+  for (const list of groups.values()) {
+    const prices = list.map((hit) => hit.price).sort((a, b) => a - b);
+    const median = prices[Math.floor(prices.length / 2)];
+    for (const hit of list) if (list.length < 3 || (hit.price >= median * 0.5 && hit.price <= median * 2.5)) kept.add(hit);
+  }
+  return [...groups.values()].flat().filter((hit) => kept.has(hit));
+}
+
+export async function mercadoForPart(part: PartId, query: string): Promise<{ ok: boolean; hits: StoreHit[] } | null> {
+  const result = await searchMercadoLivre(mercadoKeyword(part, query));
+  return result && { ok: result.ok, hits: mercadoPartHits(part, result.hits) };
 }
 
 async function pichauSitemap() {
@@ -1039,8 +1236,21 @@ export interface DiscoveredProduct extends ProductKey {
 // video", "ryzen"), pergunta às próprias lojas o que existe, resolve
 // cada título para o produto canônico e ranqueia por cobertura de lojas.
 // Cache longo (Fase 3): o catálogo muda devagar, a consulta não.
-export async function discoverProducts(part: PartId, query: string): Promise<DiscoveredProduct[]> {
-  const cacheKey = `discover-v5:${part}:${fold(query)}`;
+type MercadoLookup = Promise<{ ok: boolean; hits: StoreHit[] } | null>;
+
+// Com o Mercado Livre vindo da ReefAPI, o Bing só complementa as outras lojas.
+async function searchMarketplaces(query: string, mercado: MercadoLookup) {
+  if (!process.env.REEFAPI_API_KEY) return searchBingShopping(query);
+  const [found, bing] = await Promise.all([
+    mercado,
+    searchBingShopping(query, false).catch(() => ({ ok: false, hits: [] as StoreHit[] })),
+  ]);
+  if (!found?.ok) return searchBingShopping(query);
+  return { ok: true, hits: [...found.hits, ...bing.hits] };
+}
+
+export async function discoverProducts(part: PartId, query: string, mercado?: MercadoLookup): Promise<DiscoveredProduct[]> {
+  const cacheKey = `discover-v7:${part}:${fold(query)}`;
   const cached = cacheGet<DiscoveredProduct[]>(cacheKey);
   if (cached) return cached;
 
@@ -1048,7 +1258,7 @@ export async function discoverProducts(part: PartId, query: string): Promise<Dis
   const [kabum, amazon, bing, shopeeRaw] = await Promise.all([
     searchKabum(query, part),
     searchAmazon(query),
-    searchBingShopping(query),
+    searchMarketplaces(query, mercado || mercadoForPart(part, query)),
     shopeeKeywords.length
       ? fetchShopeeApiHits(part, shopeeKeywords)
       : Promise.resolve({ hits: [] as StoreHit[], responded: false, failed: false }),
@@ -1078,14 +1288,22 @@ export async function discoverProducts(part: PartId, query: string): Promise<Dis
     .sort((a, b) => b.stores - a.stores || b.hits - a.hits || a.cheapest - b.cheapest)
     .slice(0, 12)
     .map(({ hits: _hits, cheapest: _cheapest, ...product }) => product);
-  if (found.length) cacheSet(cacheKey, found, 6 * 60 * 60 * 1000);
+  const withMercado = found.some((product) => product.seeds.some((seed) => seed.store === "mercadolivre"));
+  if (found.length) cacheSet(cacheKey, found, (withMercado ? 2 * 60 : 10) * 60 * 1000);
   return found;
 }
 
-export async function findStoreOffers(part: PartId, key: string, query: string, seeds: StoreHit[] = []) {
-  const cacheKey = JSON.stringify({ v: 33, part, key, query });
+export async function findStoreOffers(part: PartId, key: string, query: string, seeds: StoreHit[] = [], mercado?: MercadoLookup) {
+  const cacheKey = JSON.stringify({ v: 35, part, key, query });
   const cached = cacheGet<Partial<Record<StoreId, StoreHit>>>(cacheKey);
-  if (cached) return cached;
+  if (cached) {
+    if (cached.mercadolivre || !mercado) return cached;
+    const extra = await mercado;
+    if (!extra?.ok) return cached;
+    const merged = { ...cached };
+    remember(merged, pickMatch(part, key, extra.hits));
+    return merged;
+  }
 
   // Só entram lojas com afiliado ativo (KaBuM, Mercado Livre, Amazon e
   // Shopee). As buscas de Pichau/Terabyte seguem no arquivo para voltarem
@@ -1098,17 +1316,29 @@ export async function findStoreOffers(part: PartId, key: string, query: string, 
   for (const hit of seeds) {
     if (sameProduct(part, hit.title, key) && hit.price >= MIN_STORE_PRICE[part]) remember(found, hit);
   }
+  // Uma consulta paga ao Mercado Livre atende todos os produtos da busca.
+  const addMercado = async () => {
+    const ml = mercado ? await mercado : null;
+    if (ml?.ok) remember(found, pickMatch(part, key, ml.hits));
+    return ml;
+  };
   if (Object.keys(found).length >= 2) {
     // A busca da KaBuM é rápida, então vale completar mesmo com sementes.
-    if (!found.kabum) remember(found, pickMatch(part, key, (await searchKabum(query, part)).hits));
+    const [kabum] = await Promise.all([found.kabum ? null : searchKabum(query, part), addMercado()]);
+    if (kabum) remember(found, pickMatch(part, key, kabum.hits));
     return found;
   }
 
   const none = { ok: true, hits: [] as StoreHit[] };
+  const marketplaces = async () => {
+    const ml = await addMercado();
+    if (found.mercadolivre) return none;
+    return searchBingShopping(query, !ml?.ok);
+  };
   const [kabum, amazon, bing, shopee] = await Promise.all([
     found.kabum ? none : searchKabum(query, part),
     found.amazon ? none : searchAmazon(query),
-    found.mercadolivre ? none : searchBingShopping(query),
+    marketplaces(),
     found.shopee ? none : searchShopee(part, key, query),
   ]);
   let complete = kabum.ok && amazon.ok && bing.ok && shopee.ok;
@@ -1165,14 +1395,17 @@ async function fetchShopeeFreeHits(query: string): Promise<StoreHit[]> {
 
 // Busca livre: resultados crus das três lojas para qualquer termo.
 export async function searchFreeStores(query: string): Promise<StoreHit[]> {
-  const cacheKey = `free-v3:${fold(query)}`;
+  const cacheKey = `free-v4:${fold(query)}`;
   const cached = cacheGet<StoreHit[]>(cacheKey);
   if (cached) return cached;
 
+  const mercado: MercadoLookup = searchMercadoLivre(query).then(
+    (result) => result && { ok: result.ok, hits: result.hits.map(({ oldPrice: _old, ...hit }) => hit) },
+  );
   const [kabum, amazon, bing, shopee] = await Promise.all([
     searchKabum(query).catch(() => ({ ok: false, hits: [] as StoreHit[] })),
     searchAmazon(query).catch(() => ({ ok: false, hits: [] as StoreHit[] })),
-    searchBingShopping(query).catch(() => ({ ok: false, hits: [] as StoreHit[] })),
+    searchMarketplaces(query, mercado).catch(() => ({ ok: false, hits: [] as StoreHit[] })),
     fetchShopeeFreeHits(query).catch(() => [] as StoreHit[]),
   ]);
   const allowed = new Set<StoreId>(["kabum", "mercadolivre", "amazon", "shopee"]);
@@ -1264,6 +1497,9 @@ async function shopeeDeals(query: string): Promise<DealHit[]> {
 }
 
 async function mercadoLivreDeals(query: string): Promise<DealHit[]> {
+  // A home não gasta créditos: reaproveita o que já foi buscado.
+  const saved = cachedMercado(mercadoKey(query));
+  if (saved?.ok) return saved.hits.filter((hit) => hit.oldPrice).map((hit) => ({ ...hit }));
   const { hits } = await searchBingShopping(query);
   return hits
     .filter((hit) => hit.store === "mercadolivre")

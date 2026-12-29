@@ -14,7 +14,7 @@ Abre [http://localhost:3000](http://localhost:3000).
 As chaves ficam em `.env.local`:
 
 - `LOBSTR_API_KEY` — Facebook Marketplace
-- `PILOTERR_API_KEY` — OLX (e fallback do Marketplace)
+- `REEFAPI_API_KEY` — OLX e Mercado Livre
 - `NEXT_PUBLIC_GA_MEASUREMENT_ID` — Google Analytics 4 (`G-LVC9RWYS9G`)
 
 - `NEXT_PUBLIC_ADSENSE_CLIENT` — Google AdSense (`ca-pub-1748171953398330`)

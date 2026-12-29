@@ -2,7 +2,7 @@ import { cityCoords, haversineKm } from "./cities";
 import { municipalityCoords } from "./municipios";
 import type { Listing, Place } from "./types";
 
-const PILOTERR = "https://api.piloterr.com";
+const REEF = "https://api.reefapi.com";
 const LOBSTR = "https://api.lobstr.io/v2";
 
 function money(value: number | null) {
@@ -75,7 +75,7 @@ export async function searchFacebookLobstr(opts: {
     body: JSON.stringify(body),
   });
 
-  if (!result.ok) {
+  if (!result.ok && ![401, 402, 403, 429].includes(result.status)) {
     const fallback = {
       ...body,
       options: { ...body.options, location: `${opts.place.city}, ${opts.place.state}` },
@@ -138,72 +138,19 @@ export async function searchFacebookLobstr(opts: {
     });
 }
 
-export async function searchFacebookPiloterr(opts: {
-  query: string;
-  place: Place;
-  radiusKm: number;
-  maxPrice?: number;
-}): Promise<Listing[]> {
-  const key = process.env.PILOTERR_API_KEY;
-  if (!key) throw new Error("PILOTERR_API_KEY ausente");
-
-  const params = new URLSearchParams({
-    query: opts.query,
-    location: opts.place.facebook.split(",")[0].toLowerCase().replace(/\s+/g, ""),
-    radius: String(Math.min(opts.radiusKm, 500)),
-    sort: "newest",
-    lang: "pt",
-    soft_fail: "true",
-  });
-  if (opts.maxPrice) params.set("max_price", String(Math.round(opts.maxPrice)));
-
-  const result = await fetchJson(`${PILOTERR}/v2/facebook/marketplace/search?${params}`, {
-    headers: { "x-api-key": key },
-  });
-
-  if (!result.ok) throw new Error(`Piloterr Facebook ${result.status}`);
-  const payload = result.data as {
-    error?: string;
-    results?: Array<{
-      id: string;
-      url: string;
-      title: string;
-      price?: number | null;
-      price_display?: string | null;
-      image?: string | null;
-      city?: string | null;
-      state?: string | null;
-      created_at?: string | null;
-      is_sold?: boolean;
-      is_pending?: boolean;
-    }>;
-  };
-  if (payload.error) throw new Error(payload.error);
-
-  return (payload.results || [])
-    .filter((item) => item.title && !item.is_sold && !item.is_pending)
-    .map((item) =>
-      withDistance(
-        {
-          id: `fb-${item.id}`,
-          source: "facebook" as const,
-          title: item.title,
-          price: cleanPrice(item.price ?? null),
-          priceLabel: money(cleanPrice(item.price ?? null)),
-          image: item.image || null,
-          url: item.url,
-          city: item.city || null,
-          state: item.state || null,
-          district: null,
-          createdAt: item.created_at || null,
-          distanceKm: null,
-          condition: null,
-          seller: null,
-          delivery: false,
-        },
-        opts.place,
-      ),
-    );
+interface ReefOlxOffer {
+  id: number | string;
+  url: string;
+  title: string;
+  price_brl?: number | null;
+  price_label?: string | null;
+  images?: string[] | null;
+  municipality?: string | null;
+  state?: string | null;
+  neighbourhood?: string | null;
+  listed_at?: number | null;
+  properties?: Array<{ name?: string; label?: string; value?: string }> | null;
+  olx_delivery?: boolean;
 }
 
 export async function searchOlx(opts: {
@@ -211,69 +158,58 @@ export async function searchOlx(opts: {
   place: Place;
   maxPrice?: number;
 }): Promise<Listing[]> {
-  const key = process.env.PILOTERR_API_KEY;
-  if (!key) throw new Error("PILOTERR_API_KEY ausente");
+  const key = process.env.REEFAPI_API_KEY;
+  if (!key) throw new Error("REEFAPI_API_KEY ausente");
 
-  const olxUrl = `https://www.olx.com.br/${opts.place.olxPath}?q=${encodeURIComponent(opts.query)}`;
-  const params = new URLSearchParams({
-    query: olxUrl,
-    region: "br",
-    sort: "newest",
-    soft_fail: "true",
-  });
-  if (opts.maxPrice) params.set("max_price", String(Math.round(opts.maxPrice)));
-
-  let result = await fetchJson(`${PILOTERR}/v2/olx/search?${params}`, {
-    headers: { "x-api-key": key },
-  });
-  if (!result.ok) {
-    await new Promise((r) => setTimeout(r, 800));
-    result = await fetchJson(`${PILOTERR}/v2/olx/search?${params}`, {
-      headers: { "x-api-key": key },
-    });
-  }
-  if (!result.ok) throw new Error(`Piloterr OLX ${result.status}`);
-
-  const payload = result.data as {
-    error?: string;
-    results?: Array<{
-      id: number | string;
-      url: string;
-      title: string;
-      price?: number | null;
-      price_display?: string | null;
-      image?: string | null;
-      location?: { city?: string | null; region?: string | null; district?: string | null } | null;
-      created_at?: string | null;
-      condition?: string | null;
-      delivery_enabled?: boolean;
-      free_shipping?: boolean;
-    }>;
+  const state = (opts.place.uf || opts.place.olxPath.replace(/^estado-/, "")).toLowerCase();
+  const init: RequestInit = {
+    method: "POST",
+    headers: { "x-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      query: opts.query,
+      country: "br",
+      state,
+      sort_by: "created_at:desc",
+      ...(opts.maxPrice ? { price_to: Math.round(opts.maxPrice) } : {}),
+    }),
   };
-  if (payload.error) throw new Error(payload.error);
 
-  return (payload.results || [])
-    .filter((item) => item.title)
-    .map((item) =>
-      withDistance(
+  let result = await fetchJson(`${REEF}/olx/v1/search`, init, 25000);
+  if (!result.ok && result.status >= 500) {
+    await new Promise((r) => setTimeout(r, 800));
+    result = await fetchJson(`${REEF}/olx/v1/search`, init, 25000);
+  }
+  const payload = result.data as { ok?: boolean; data?: { offers?: ReefOlxOffer[] }; error?: { message?: string } } | null;
+  const offers = payload?.data?.offers;
+  if (!result.ok || !payload?.ok || !Array.isArray(offers)) {
+    throw new Error(payload?.error?.message || `ReefAPI OLX ${result.status}`);
+  }
+
+  return offers
+    .filter((item) => item?.title && item.url)
+    .map((item) => {
+      const price = cleanPrice(item.price_brl ?? null);
+      const condition = item.properties?.find((prop) => /condition/.test(prop.name || "") || prop.label === "Condição")?.value;
+      return withDistance(
         {
           id: `olx-${item.id}`,
           source: "olx" as const,
           title: item.title,
-          price: cleanPrice(item.price ?? null),
-          priceLabel: item.price_display || money(cleanPrice(item.price ?? null)),
-          image: item.image || null,
+          price,
+          priceLabel: (price && item.price_label) || money(price),
+          image: item.images?.[0] || null,
           url: item.url,
-          city: item.location?.city || null,
-          state: item.location?.region || null,
-          district: item.location?.district || null,
-          createdAt: item.created_at || null,
+          city: item.municipality || null,
+          state: item.state || null,
+          district: item.neighbourhood || null,
+          createdAt: item.listed_at ? new Date(item.listed_at * 1000).toISOString() : null,
           distanceKm: null,
-          condition: item.condition || null,
+          condition: condition || null,
           seller: null,
-          delivery: Boolean(item.delivery_enabled || item.free_shipping),
+          delivery: Boolean(item.olx_delivery),
         },
         opts.place,
-      ),
-    );
+      );
+    });
 }
+
