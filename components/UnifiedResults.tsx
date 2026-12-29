@@ -109,6 +109,7 @@ export function UnifiedResults({
   placeLabel,
   onChoose,
   selectable = true,
+  only,
 }: {
   part: PartId | null;
   listings: Listing[];
@@ -122,6 +123,7 @@ export function UnifiedResults({
   placeLabel: string;
   onChoose?: (listing: Listing) => void;
   selectable?: boolean;
+  only?: "used" | "new";
 }) {
   const cards = sortUnified(
     unifyResults(part, listings, offers).filter((card) => {
@@ -155,7 +157,7 @@ export function UnifiedResults({
 
   return (
     <div className="unified-board">
-      {busy && <SearchProgress placeLabel={placeLabel} listingsDone={!loading} offersDone={!offersLoading} />}
+      {busy && <SearchProgress placeLabel={placeLabel} listingsDone={!loading} offersDone={!offersLoading} only={only} />}
       {!busy && cards.length === 0 && (
         <div className="empty">Nada nesse filtro. Tenta outro termo ou aumenta o raio.</div>
       )}

@@ -15,6 +15,8 @@ export interface HomeDeal {
   priceLabel: string;
   oldPrice: number | null;
   oldPriceLabel: string | null;
+  savingsLabel: string | null;
+  checkedAt: number;
   discountPct: number;
   image: string | null;
   store: StoreId;
@@ -145,10 +147,14 @@ function pickDeals(raw: RawDeal[], limit = 12) {
     perPart.set(chosen.deal.part, (perPart.get(chosen.deal.part) || 0) + 1);
     perStore[chosen.index] += 1;
   }
-  return picked;
+  // As peças mais procuradas abrem a vitrine.
+  return picked.sort(
+    (a, b) =>
+      Number(!a.discountPct) - Number(!b.discountPct) || PART_ORDER.indexOf(a.part) - PART_ORDER.indexOf(b.part),
+  );
 }
 
-function toHomeDeal(deal: RawDeal): HomeDeal {
+function toHomeDeal(deal: RawDeal, checkedAt: number): HomeDeal {
   const link = storeLink(deal.store, deal.title, deal.url);
   return {
     id: `${deal.store}-${fold(deal.title).replace(/[^a-z0-9]+/g, "-").slice(0, 60)}`,
@@ -159,6 +165,8 @@ function toHomeDeal(deal: RawDeal): HomeDeal {
     priceLabel: money(deal.price),
     oldPrice: deal.oldPrice,
     oldPriceLabel: deal.oldPrice ? money(deal.oldPrice) : null,
+    savingsLabel: deal.oldPrice && deal.oldPrice > deal.price ? money(deal.oldPrice - deal.price) : null,
+    checkedAt,
     discountPct: deal.discountPct,
     image: deal.image,
     store: deal.store,
@@ -168,7 +176,7 @@ function toHomeDeal(deal: RawDeal): HomeDeal {
   };
 }
 
-const CACHE_KEY = "home-deals-v7";
+const CACHE_KEY = "home-deals-v9";
 let inflight: Promise<HomeDeal[]> | null = null;
 let lastGood: HomeDeal[] = [];
 
@@ -186,7 +194,8 @@ export async function loadHomeDeals(): Promise<HomeDeal[]> {
         (await searchDeals(query)).map((hit) => toRawDeal(part, hit)).filter((deal): deal is RawDeal => Boolean(deal)),
       ),
     ]);
-    const deals = pickDeals(batches.flat()).map(toHomeDeal);
+    const checkedAt = Date.now();
+    const deals = pickDeals(batches.flat()).map((deal) => toHomeDeal(deal, checkedAt));
     const complete = SEARCH_STORES.every((store) => deals.some((deal) => deal.store === store.id));
     if (deals.length) {
       cacheSet(CACHE_KEY, deals, complete ? 60 * 60 * 1000 : 5 * 60 * 1000);

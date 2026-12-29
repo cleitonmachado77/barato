@@ -1,3 +1,4 @@
+import { checkedAtLabel } from "@/lib/checkedAt";
 import { loadHomeDeals } from "@/lib/homeDeals";
 
 export function HomeDealsFallback() {
@@ -23,7 +24,10 @@ export async function HomeDeals() {
 
   return (
     <>
-      <p className="home-lead">Promoções em destaque</p>
+      <p className="home-lead">
+        Promoções encontradas nas lojas em {checkedAtLabel(deals[0].checkedAt)}. Preços sem frete e sujeitos a
+        mudança.
+      </p>
       <div className="deal-grid">
         {deals.map((deal) => (
           <a
@@ -45,10 +49,18 @@ export async function HomeDeals() {
             </small>
             <b>{deal.title}</b>
             <span className="deal-price">{deal.priceLabel}</span>
-            {deal.oldPriceLabel && deal.discountPct >= 5 ? <s>{deal.oldPriceLabel}</s> : null}
+            {deal.oldPriceLabel && deal.discountPct >= 5 ? (
+              <span className="deal-saving">
+                <s>{deal.oldPriceLabel}</s>
+                {deal.savingsLabel ? <strong>Economize {deal.savingsLabel}</strong> : null}
+              </span>
+            ) : null}
             {deal.store === "kabum" && deal.discountPct >= 5 ? (
               <small>Oferta válida enquanto durarem os estoques.</small>
             ) : null}
+            <span className="deal-cta">
+              Ver oferta {deal.store === "mercadolivre" ? "no" : "na"} {deal.storeName}
+            </span>
           </a>
         ))}
       </div>

@@ -15,10 +15,12 @@ export function SearchProgress({
   placeLabel,
   listingsDone,
   offersDone = false,
+  only,
 }: {
   placeLabel: string;
   listingsDone: boolean;
   offersDone?: boolean;
+  only?: "used" | "new";
 }) {
   const [progress, setProgress] = useState(6);
 
@@ -27,23 +29,27 @@ export function SearchProgress({
   useEffect(() => {
     const timer = setInterval(() => {
       setProgress((value) => {
-        const cap = listingsDone || offersDone ? 94 : 80;
+        const cap = !only && (listingsDone || offersDone) ? 94 : 80;
         if (value >= cap) return value;
         return Math.min(cap, value + (cap - value) * 0.05 + 0.3);
       });
     }, 140);
     return () => clearInterval(timer);
-  }, [listingsDone, offersDone]);
+  }, [listingsDone, offersDone, only]);
 
   const steps: Array<{ id: string; name: string; logo: string | null; state: StepState }> = [
-    {
-      id: "usados",
-      name: `Anúncios usados perto de ${placeLabel}`,
-      logo: null,
-      state: listingsDone ? "done" : "active",
-    },
+    ...(only === "new"
+      ? []
+      : [
+          {
+            id: "usados",
+            name: `Anúncios usados perto de ${placeLabel}`,
+            logo: null,
+            state: (listingsDone ? "done" : "active") as StepState,
+          },
+        ]),
     // As lojas são consultadas ao mesmo tempo.
-    ...STORE_STEPS.map((store) => ({
+    ...(only === "used" ? [] : STORE_STEPS).map((store) => ({
       id: store.id,
       name: store.name,
       logo: store.logo as string | null,
@@ -54,7 +60,11 @@ export function SearchProgress({
   return (
     <div className="search-progress" role="status" aria-live="polite">
       <div className="search-progress-title">Buscando preços…</div>
-      <p className="search-progress-sub">Os resultados aparecem assim que as primeiras lojas responderem.</p>
+      <p className="search-progress-sub">
+        {only === "used"
+          ? "Os resultados aparecem assim que os anúncios forem encontrados."
+          : "Os resultados aparecem assim que as primeiras lojas responderem."}
+      </p>
       <div className="search-progress-track" aria-hidden="true">
         <span className="search-progress-fill" style={{ width: `${Math.round(progress)}%` }} />
       </div>

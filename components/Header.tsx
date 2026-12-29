@@ -35,7 +35,7 @@ function HeaderSearch() {
       <input
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="O que você está procurando? Digite aqui..."
+        placeholder="Ex.: RTX 4060, Ryzen 5 5600, SSD 1TB"
         aria-label="Buscar peças"
       />
       <button type="submit" aria-label="Buscar">
@@ -49,9 +49,7 @@ export function Header() {
   const pathname = usePathname();
   const [deptOpen, setDeptOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const partsActive = pathname === "/pecas" || pathname.startsWith("/pecas/");
   const buildActive = pathname === "/montar-pc" || pathname === "/montar";
-  const homeActive = pathname === "/";
 
   useEffect(() => {
     setDeptOpen(false);
@@ -62,8 +60,8 @@ export function Header() {
     <header className="site-header">
       <div className="utility">
         <div className="wrap utility-inner">
-          <Link href="/contato">Atendimento ao cliente</Link>
-          <span>Peças usadas perto de você · compare com o preço das lojas</span>
+          <Link href="/contato">Fale com a gente</Link>
+          <span>Comparador gratuito de peças de PC novas e usadas</span>
           <Link href="/privacidade">Privacidade</Link>
         </div>
       </div>
@@ -83,7 +81,7 @@ export function Header() {
           <Suspense
             fallback={
               <form className="header-search" role="search">
-                <input placeholder="O que você está procurando? Digite aqui..." aria-label="Buscar peças" />
+                <input placeholder="Ex.: RTX 4060, Ryzen 5 5600, SSD 1TB" aria-label="Buscar peças" />
                 <button type="submit" aria-label="Buscar">
                   <Icon name="search" />
                 </button>
@@ -93,19 +91,11 @@ export function Header() {
             <HeaderSearch />
           </Suspense>
           <nav className="header-tools">
-            <Link href="/contato" className="header-tool">
-              <Icon name="user" />
-              <span>Contato</span>
-            </Link>
-            <Link href="/pecas" className={`header-tool ${partsActive ? "is-on" : ""}`}>
-              <Icon name="search" />
-              <span>Buscar peças</span>
-            </Link>
             <Link href="/montar-pc" className={`header-cart ${buildActive ? "is-on" : ""}`}>
-              <Icon name="cart" />
+              <Icon name="pc" />
               <span>
                 <b>Monte seu PC</b>
-                <small>peça por peça</small>
+                <small>veja o total</small>
               </span>
             </Link>
           </nav>
@@ -140,18 +130,34 @@ export function Header() {
             ) : null}
           </div>
           <nav className={`cat-links ${menuOpen ? "is-open" : ""}`}>
-            <Link href="/montar-pc" className={buildActive ? "is-on" : ""}>
-              Monte seu PC
+            <Link href="/pecas" className={pathname === "/pecas" ? "is-on" : ""}>
+              Comparar preços
             </Link>
-            <Link href="/pecas" className={partsActive ? "is-on" : ""}>
-              Buscar peças
+            <Link href="/pecas/placa-de-video" className={pathname === "/pecas/placa-de-video" ? "is-on" : ""}>
+              Placas de vídeo
             </Link>
-            <Link href="/pecas/placa-de-video">Placas de vídeo</Link>
-            <Link href="/pecas/processador">Processadores</Link>
-            <Link href="/" className={homeActive ? "is-on" : ""}>
+            <Link href="/pecas/processador" className={pathname === "/pecas/processador" ? "is-on" : ""}>
+              Processadores
+            </Link>
+            <Link href="/pecas/memoria-ram" className={pathname === "/pecas/memoria-ram" ? "is-on" : ""}>
+              Memória RAM
+            </Link>
+            <Link href="/pecas/armazenamento" className={pathname === "/pecas/armazenamento" ? "is-on" : ""}>
+              Armazenamento
+            </Link>
+            <Link
+              href="/#ofertas"
+              onClick={(event) => {
+                setMenuOpen(false);
+                const deals = pathname === "/" ? document.getElementById("ofertas") : null;
+                if (!deals) return;
+                event.preventDefault();
+                deals.scrollIntoView();
+                window.history.replaceState(null, "", "/#ofertas");
+              }}
+            >
               Ofertas
             </Link>
-            <Link href="/contato">Contato</Link>
           </nav>
         </div>
       </div>

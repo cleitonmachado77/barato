@@ -10,8 +10,8 @@ export function SiteFooter() {
         <div>
           <Logo compact />
           <p>
-            O BaratoHoje lista anúncios de peças usadas perto de você e mostra o preço das mesmas
-            peças nas lojas. A compra é feita direto com o vendedor.
+            O BaratoHoje compara preços de peças de PC novas e usadas. A compra é feita direto na loja
+            ou com o vendedor.
           </p>
         </div>
         <div>
@@ -25,13 +25,15 @@ export function SiteFooter() {
         <div>
           <h2>Atalhos</h2>
           <Link href="/montar-pc">Monte seu PC</Link>
-          <Link href="/pecas">Buscar peças</Link>
+          <Link href="/pecas">Comparar preços</Link>
+          <Link href="/#ofertas">Ofertas</Link>
           <Link href="/contato">Contato</Link>
           <Link href="/privacidade">Privacidade</Link>
         </div>
         <div>
-          <h2>Atendimento</h2>
-          <p>Anúncios de terceiros: confira a procedência antes de comprar.</p>
+          <h2>Transparência</h2>
+          <p>Os anúncios são de terceiros. Confira a peça e o vendedor antes de comprar.</p>
+          <p>Alguns links de lojas são de afiliado e podem gerar comissão, sem custo extra para você.</p>
           <p>Como participante do Programa de Associados da Amazon, sou remunerado pelas compras qualificadas efetuadas.</p>
         </div>
       </div>

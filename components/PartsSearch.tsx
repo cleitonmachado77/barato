@@ -25,6 +25,20 @@ type Saved = {
   started?: boolean;
 };
 
+type Condition = "todas" | "usadas" | "novas";
+
+const CONDITIONS: Array<{ id: Condition; label: string }> = [
+  { id: "todas", label: "Novas e usadas" },
+  { id: "usadas", label: "Só usadas" },
+  { id: "novas", label: "Só novas" },
+];
+
+const SUGGESTIONS = ["RTX 4060", "Ryzen 5 5600", "SSD NVMe 1TB", "Memória DDR4 16GB"];
+
+function conditionFromParam(value: string | null): Condition {
+  return value === "usadas" || value === "novas" ? value : "todas";
+}
+
 function citySlug(name: string) {
   return fold(name).replace(/\s+/g, "-");
 }
@@ -81,6 +95,7 @@ export function PartsSearch({
   const [resultPart, setResultPart] = useState<PartId | null>(categoryNav ? startPart.id : null);
   const [locEdit, setLocEdit] = useState(false);
   const [sort, setSort] = useState<SortMode>("newest");
+  const [condition, setCondition] = useState<Condition>(() => conditionFromParam(searchParams.get("tipo")));
   const [maxPrice, setMaxPrice] = useState("");
   const [loading, setLoading] = useState(false);
   const [geoLoading, setGeoLoading] = useState(false);
@@ -103,6 +118,7 @@ export function PartsSearch({
     params.set("cidade", citySlug(nextPlace.city));
     if (nextQuery) params.set("q", nextQuery);
     if (nextRadius !== 40) params.set("raio", String(nextRadius));
+    if (condition !== "todas") params.set("tipo", condition);
     return params.toString();
   }
 
@@ -136,6 +152,7 @@ export function PartsSearch({
     }
 
     if (hydrated && writtenUrl.current === stamp) return;
+    setCondition(conditionFromParam(searchParams.get("tipo")));
 
     if (nextCity) {
       setPlace(toPlace(nextCity));
@@ -286,8 +303,21 @@ export function PartsSearch({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated, ready, active, place.label, radiusKm]);
 
-  function submitSearch() {
-    const next = query.trim();
+  function changeCondition(next: Condition) {
+    setCondition(next);
+    if (!ready) return;
+    const params = new URLSearchParams(urlParams(place, active.query, radiusKm));
+    if (next === "todas") params.delete("tipo");
+    else params.set("tipo", next);
+    const stamp = params.toString();
+    const path = categoryNav ? `/pecas/${PART_PAGE_BY_ID[startPart.id].slug}` : "/pecas";
+    writtenUrl.current = stamp;
+    router.replace(`${path}?${stamp}`, { scroll: false });
+  }
+
+  function submitSearch(value = query) {
+    const next = value.trim();
+    setQuery(next);
     if (!next) {
       setError("Digite o que você procura.");
       return;
@@ -320,7 +350,13 @@ export function PartsSearch({
         <div className="wrap parts-page">
           <header className="page-intro">
             <div className="parts-title">
-              <h1>{heading}</h1>
+              <h1>
+                {categoryNav || condition === "todas"
+                  ? heading
+                  : condition === "usadas"
+                    ? "Peças usadas perto de você"
+                    : "Compare preços das lojas"}
+              </h1>
               {categoryNav && (
                 <a className="guide-jump" href="#guia">
                   Guia de compra
@@ -481,20 +517,35 @@ export function PartsSearch({
               </label>
               <button className="btn btn-blue btn-sm" type="submit">
                 <Icon name="search" />
-                Buscar
+                Comparar
               </button>
             </form>
 
-            {!ready && (
+            <div className="chips condition-chips" role="group" aria-label="Tipo de peça">
+              {CONDITIONS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={condition === item.id}
+                  className={`chip ${condition === item.id ? "on" : ""}`}
+                  onClick={() => changeCondition(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {!active.query && !error && (
               <div className="empty">
                 <div className="panel-kicker">Busca</div>
-                <p>Escolhe a cidade e busca.</p>
-              </div>
-            )}
-            {ready && !active.query && !error && (
-              <div className="empty">
-                <div className="panel-kicker">Busca</div>
-                <p>Digite o que você procura, como RTX 4060, monitor 144Hz ou teclado mecânico.</p>
+                <p>Digite o modelo da peça ou comece por uma destas:</p>
+                <div className="chips suggest-chips">
+                  {SUGGESTIONS.map((item) => (
+                    <button key={item} type="button" className="chip" onClick={() => submitSearch(item)}>
+                      {item}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
             {error && ready && <div className="empty">{error}</div>}
@@ -502,24 +553,35 @@ export function PartsSearch({
               <>
                 <p className="muted results-meta">
                   {correctedQuery && correctedQuery !== active.query ? `Busca interpretada como "${correctedQuery}" · ` : ""}
-                  {loading || offersLoading
-                    ? offers.length
-                      ? "Carregando mais lojas..."
-                      : "Buscando..."
-                    : `${visibleListings.length} usadas · ${offers.length} novas no mesmo quadro`}
-                  {data && !data.sources.facebook.ok ? " · Marketplace falhou" : ""}
-                  {data && !data.sources.olx.ok ? " · OLX falhou" : ""}
+                  {condition === "usadas"
+                    ? loading
+                      ? "Buscando..."
+                      : `${visibleListings.length} usadas`
+                    : condition === "novas"
+                      ? offersLoading
+                        ? offers.length
+                          ? "Carregando mais lojas..."
+                          : "Buscando..."
+                        : `${offers.length} novas`
+                      : loading || offersLoading
+                        ? offers.length
+                          ? "Carregando mais lojas..."
+                          : "Buscando..."
+                        : `${visibleListings.length} usadas · ${offers.length} novas no mesmo quadro`}
+                  {condition !== "novas" && data && !data.sources.facebook.ok ? " · Marketplace falhou" : ""}
+                  {condition !== "novas" && data && !data.sources.olx.ok ? " · OLX falhou" : ""}
                 </p>
                 <UnifiedResults
                   part={resultPart}
-                  listings={visibleListings}
-                  offers={offers}
-                  loading={loading}
-                  offersLoading={offersLoading}
+                  listings={condition === "novas" ? [] : visibleListings}
+                  offers={condition === "usadas" ? [] : offers}
+                  loading={condition !== "novas" && loading}
+                  offersLoading={condition !== "usadas" && offersLoading}
                   sort={sort}
                   source="all"
                   placeLabel={place.label}
                   selectable={false}
+                  only={condition === "usadas" ? "used" : condition === "novas" ? "new" : undefined}
                 />
               </>
             )}
