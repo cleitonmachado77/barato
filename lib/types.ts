@@ -96,6 +96,7 @@ export interface OffersResponse {
   query: string;
   part: PartId | null;
   correctedQuery?: string;
+  partial?: boolean;
 }
 
 export interface Specs {

@@ -151,7 +151,7 @@ export function UnifiedResults({
     return true;
   });
 
-  const busy = Boolean(loading || offersLoading);
+  const busy = Boolean((loading || offersLoading) && !offers.length);
 
   return (
     <div className="unified-board">

@@ -402,7 +402,7 @@ export type MercadoResult = { ok: boolean; hits: DealHit[] };
 // área própria para não ser descartada pelo cache geral.
 const MERCADO_TTL = 2 * 60 * 60 * 1000;
 const MERCADO_MAX = 300;
-const MERCADO_WAIT = 7000;
+const MERCADO_WAIT = 10000;
 const mercadoGlobal = globalThis as typeof globalThis & {
   __mercadoCache?: Map<string, { at: number; ttl: number; value: MercadoResult }>;
 };
@@ -850,12 +850,12 @@ function shopeeApiSearch(keyword: string, page: number, extraFields = "", sortTy
     // Disparar variações juntas e aceitar a primeira que responder evita
     // esperar várias tentativas em fila.
     const sorts = [sortType, ...[1, 2, 3].filter((sort) => sort !== sortType)].slice(0, 3);
-    const deadline = Date.now() + 7000;
+    const deadline = Date.now() + 9000;
     for (let round = 0; round < 3 && Date.now() < deadline; round++) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), Math.max(1000, deadline - Date.now()));
       try {
-        const nodes = await Promise.any(sorts.map((sort) => shopeeApiCall(bodyFor(sort, round === 1 ? 30 : 50), ctrl.signal)));
+        const nodes = await Promise.any(sorts.map((sort) => shopeeApiCall(bodyFor(sort, round === 1 ? 40 : 30), ctrl.signal)));
         cacheSet(cacheKey, nodes);
         return nodes;
       } catch {
@@ -1200,9 +1200,17 @@ function keepAlive(job: Promise<unknown>) {
   }
 }
 
+const EARLY_MS = 2500;
+const CATALOG_BUDGET = 9000;
+
 // Espera as lojas só até um limite: o que atrasar continua em segundo
 // plano e abastece o cache da próxima busca.
-async function settleWithin<T>(jobs: Array<Promise<T>>, budgetMs: number, enough: (done: T[]) => boolean) {
+async function settleWithin<T>(
+  jobs: Array<Promise<T>>,
+  budgetMs: number,
+  enough: (done: T[]) => boolean,
+  onEarly?: (done: Array<T | undefined>) => void,
+) {
   const done: Array<T | undefined> = jobs.map(() => undefined);
   const finished = new Set<number>();
   const all = Promise.all(
@@ -1226,8 +1234,14 @@ async function settleWithin<T>(jobs: Array<Promise<T>>, budgetMs: number, enough
         resolve();
       });
     });
-  await wait(budgetMs);
   const ready = () => done.filter((value): value is T => value !== undefined);
+  if (onEarly) {
+    await wait(EARLY_MS);
+    if (finished.size < jobs.length && enough(ready())) onEarly([...done]);
+    await wait(budgetMs - EARLY_MS);
+  } else {
+    await wait(budgetMs);
+  }
   if (finished.size < jobs.length && !enough(ready())) await wait(4000);
   if (finished.size < jobs.length) keepAlive(all);
   return { done, complete: finished.size === jobs.length };
@@ -1344,7 +1358,7 @@ export interface PartCatalog {
 
 // Uma única rodada em paralelo nas quatro lojas abastece todos os
 // produtos da busca.
-export async function searchPartCatalog(part: PartId, query: string): Promise<PartCatalog> {
+export async function searchPartCatalog(part: PartId, query: string, onEarly?: (catalog: PartCatalog) => void): Promise<PartCatalog> {
   const keyword = catalogKeyword(part, query);
   const cacheKey = `catalog-v1:${part}:${keyword}`;
   const cached = cacheGet<PartCatalog>(cacheKey);
@@ -1363,13 +1377,21 @@ export async function searchPartCatalog(part: PartId, query: string): Promise<Pa
     mercado.catch(empty),
     (broad === keyword ? kabumCatalog(part, keyword, 2) : kabumCatalog(part, broad)).catch(empty),
   ];
-  const { done, complete } = await settleWithin(jobs, 5500, (ready) => ready.flat().length >= 60);
-  const [kabum = [], amazon = [], shopee = [], ml = [], extra = []] = done;
-  const catalog: PartCatalog = {
-    hits: cleanCatalog([...kabum, ...ml, ...amazon, ...shopee]),
-    extra: cleanCatalog(extra),
-    complete: complete && ml.length > 0 && amazon.length > 0 && (!shopeeApiEnabled() || shopee.length > 0),
+  const build = (done: Array<StoreHit[] | undefined>, complete: boolean): PartCatalog => {
+    const [kabum = [], amazon = [], shopee = [], ml = [], extra = []] = done;
+    return {
+      hits: cleanCatalog([...kabum, ...ml, ...amazon, ...shopee]),
+      extra: cleanCatalog(extra),
+      complete: complete && ml.length > 0 && amazon.length > 0 && (!shopeeApiEnabled() || shopee.length > 0),
+    };
   };
+  const { done, complete } = await settleWithin(
+    jobs,
+    CATALOG_BUDGET,
+    (ready) => ready.flat().length >= 60,
+    onEarly && ((partial) => onEarly(build(partial, false))),
+  );
+  const catalog = build(done, complete);
   if (catalog.hits.length || catalog.extra.length) {
     cacheSet(cacheKey, catalog, catalog.complete ? 20 * 60 * 1000 : 45 * 1000);
   }
@@ -1407,7 +1429,7 @@ async function fetchShopeeFreeHits(query: string): Promise<StoreHit[]> {
 }
 
 // Busca livre: resultados crus das três lojas para qualquer termo.
-export async function searchFreeStores(query: string): Promise<StoreHit[]> {
+export async function searchFreeStores(query: string, onEarly?: (hits: StoreHit[]) => void): Promise<StoreHit[]> {
   const cacheKey = `free-v5:${fold(query)}`;
   const cached = cacheGet<StoreHit[]>(cacheKey);
   if (cached) return cached;
@@ -1419,6 +1441,12 @@ export async function searchFreeStores(query: string): Promise<StoreHit[]> {
   const marketplaces = process.env.REEFAPI_API_KEY
     ? mercado.then((result) => result || none)
     : searchBingShopping(query);
+  const build = (done: Array<StoreHit[] | undefined>) => {
+    const [kabum = [], amazon = [], bing = [], shopee = [], kabumMore = []] = done;
+    return cleanCatalog([...kabum, ...kabumMore, ...amazon, ...bing.filter((hit) => hit.store !== "kabum"), ...shopee]).filter(
+      (hit) => !/(open\s*box|usad[oa]s?|seminov[oa]s?|recondicionad[oa]s?)/i.test(hit.title),
+    );
+  };
   const settled = await settleWithin<StoreHit[]>(
     [
       searchKabum(query).then((result) => result.hits),
@@ -1431,29 +1459,12 @@ export async function searchFreeStores(query: string): Promise<StoreHit[]> {
           "&page_size=100&page_number=2",
       ).then((result) => result.hits.map(({ menu: _menu, oldPrice: _old, ...hit }) => hit)),
     ],
-    5500,
+    CATALOG_BUDGET,
     (ready) => ready.flat().length >= 60,
+    onEarly && ((partial) => onEarly(build(partial))),
   );
-  const [kabumHits = [], amazonHits = [], bingHits = [], shopee = [], kabumMore = []] = settled.done;
-  const kabum = { hits: [...kabumHits, ...kabumMore] };
-  const amazon = { hits: amazonHits };
-  const bing = { hits: bingHits };
   const allowed = new Set<StoreId>(["kabum", "mercadolivre", "amazon", "shopee"]);
-  const seen = new Set<string>();
-  const hits = [...kabum.hits, ...amazon.hits, ...bing.hits.filter((hit) => hit.store !== "kabum"), ...shopee]
-    .filter((hit) => {
-      if (!allowed.has(hit.store) || hit.price <= 0 || !isStoreUrl(hit.store, hit.url)) return false;
-      if (/(open\s*box|usad[oa]s?|seminov[oa]s?|recondicionad[oa]s?)/i.test(hit.title)) return false;
-      const key = `${hit.store}:${hit.url}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .map(({ thumb, ...hit }) => ({
-      ...hit,
-      image: safeImage(hit.image) || safeImage(thumb),
-      title: hit.title.replace(/^(an[uú]ncio patrocinado|patrocinado)\s*[-–:]\s*/i, ""),
-    }));
+  const hits = build(settled.done);
 
   const complete = [...allowed].every((store) => hits.some((hit) => hit.store === store));
   if (hits.length) cacheSet(cacheKey, hits, complete ? 20 * 60 * 1000 : 45 * 1000);

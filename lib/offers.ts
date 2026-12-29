@@ -16,7 +16,7 @@ import { fold, type ProductKey } from "./models";
 import { PART_MAP } from "./parts";
 import { recordPrice } from "./priceHistory";
 import { correctQuery } from "./queryUnderstand";
-import { minStorePrice, searchFreeStores, searchPartCatalog, type StoreHit } from "./storeSearch";
+import { minStorePrice, searchFreeStores, searchPartCatalog, type PartCatalog, type StoreHit } from "./storeSearch";
 import { SEARCH_STORES, storeLink } from "./stores";
 import type { NewOffer, OffersResponse, PartId, StoreId, StoreLink } from "./types";
 
@@ -155,8 +155,11 @@ function diversify(groups: Group[]) {
     buckets.set(id, [...(buckets.get(id) || []), group]);
   }
   const lists = [...buckets.values()];
+  const spread: Group[] = [];
+  for (let i = 0; spread.length < groups.length; i++) for (const list of lists) if (list[i]) spread.push(list[i]);
+  const byStore = SEARCH_STORES.map((store) => spread.filter((group) => group.lead.hit.store === store.id));
   const out: Group[] = [];
-  for (let i = 0; out.length < groups.length; i++) for (const list of lists) if (list[i]) out.push(list[i]);
+  for (let i = 0; out.length < spread.length; i++) for (const list of byStore) if (list[i]) out.push(list[i]);
   return out;
 }
 
@@ -243,9 +246,49 @@ function relatedItems(part: PartId, term: string, matched: Item[], pool: Item[])
     .map(({ item }) => item);
 }
 
+function offersFromCatalog(part: PartId, term: string, catalog: PartCatalog) {
+  const main = prepare(part, catalog.hits);
+  const known = new Set(main.map((item) => item.hit.url));
+  const extra = prepare(part, catalog.extra).filter((item) => !known.has(item.hit.url));
+  const pool = [...main, ...extra];
+  const matched = pool.filter((item) => matchesPartQuery(part, term, item.hit.title));
+
+  const offers = assemble(part, term, matched, MAX_RESULTS);
+  if (offers.length < MIN_RESULTS) {
+    const related = relatedItems(part, term, matched, pool);
+    const shown = new Set(offers.map((offer) => offer.modelKey).filter(Boolean));
+    const fill = assemble(
+      part,
+      PART_MAP[part].query,
+      related.filter((item) => !item.model || !shown.has(item.model.key)),
+      MIN_RESULTS + 4 - offers.length,
+    );
+    // Mantém os mais próximos da busca na frente.
+    const order = new Map(related.map((item, index) => [item.hit.title, index]));
+    fill.sort((a, b) => (order.get(a.stores[0].title || "") ?? 0) - (order.get(b.stores[0].title || "") ?? 0));
+    for (const offer of fill) offers.push({ ...offer, id: `related-${offer.id}` });
+  }
+  if (offers.length < MIN_RESULTS) {
+    const shownUrls = new Set(offers.flatMap((offer) => offer.stores.map((store) => store.url)));
+    for (const item of [...matched, ...pool]) {
+      if (offers.length >= MIN_RESULTS) break;
+      const url = storeLink(item.hit.store, term, item.hit.url).url;
+      if (shownUrls.has(url)) continue;
+      shownUrls.add(url);
+      offers.push(variantOffer(part, { key: variantKey(part, item.hit.title), name: "", lead: item, hits: [item.hit] }, offers.length));
+    }
+  }
+  return offers;
+}
+
 const offersInflight = new Map<string, Promise<OffersResponse>>();
 
-export async function buildOffers(part: PartId, query?: string, _listings: OfferListingInput[] = []): Promise<OffersResponse> {
+export async function buildOffers(
+  part: PartId,
+  query?: string,
+  _listings: OfferListingInput[] = [],
+  onEarly?: (response: OffersResponse) => void,
+): Promise<OffersResponse> {
   const def = PART_MAP[part];
   // Fase 2: sinônimo e correção de digitação antes de qualquer busca.
   const corrected = correctQuery((query || def.query).trim());
@@ -258,46 +301,25 @@ export async function buildOffers(part: PartId, query?: string, _listings: Offer
   const pending = offersInflight.get(cacheKey);
   if (pending) return pending;
 
+  const correctedQuery = corrected.changed ? term : undefined;
   const job = (async () => {
-    const catalog = await searchPartCatalog(part, term);
-    const main = prepare(part, catalog.hits);
-    const known = new Set(main.map((item) => item.hit.url));
-    const extra = prepare(part, catalog.extra).filter((item) => !known.has(item.hit.url));
-    const pool = [...main, ...extra];
-    const matched = pool.filter((item) => matchesPartQuery(part, term, item.hit.title));
-
-    const offers = assemble(part, term, matched, MAX_RESULTS);
-    if (offers.length < MIN_RESULTS) {
-      const related = relatedItems(part, term, matched, pool);
-      const shown = new Set(offers.map((offer) => offer.modelKey).filter(Boolean));
-      const fill = assemble(
-        part,
-        def.query,
-        related.filter((item) => !item.model || !shown.has(item.model.key)),
-        MIN_RESULTS + 4 - offers.length,
-      );
-      // Mantém os mais próximos da busca na frente.
-      const order = new Map(related.map((item, index) => [item.hit.title, index]));
-      fill.sort((a, b) => (order.get(a.stores[0].title || "") ?? 0) - (order.get(b.stores[0].title || "") ?? 0));
-      for (const offer of fill) offers.push({ ...offer, id: `related-${offer.id}` });
-    }
-    if (offers.length < MIN_RESULTS) {
-      const shownUrls = new Set(offers.flatMap((offer) => offer.stores.map((store) => store.url)));
-      for (const item of [...matched, ...pool]) {
-        if (offers.length >= MIN_RESULTS) break;
-        const url = storeLink(item.hit.store, term, item.hit.url).url;
-        if (shownUrls.has(url)) continue;
-        shownUrls.add(url);
-        offers.push(variantOffer(part, { key: variantKey(part, item.hit.title), name: "", lead: item, hits: [item.hit] }, offers.length));
-      }
-    }
+    const catalog = await searchPartCatalog(
+      part,
+      term,
+      onEarly &&
+        ((partial) => {
+          const early = offersFromCatalog(part, term, partial);
+          if (early.length >= MIN_RESULTS) onEarly({ offers: early, query: term, part, correctedQuery, partial: true });
+        }),
+    );
+    const offers = offersFromCatalog(part, term, catalog);
 
     for (const offer of offers) {
       if (!offer.modelKey) continue;
       for (const store of offer.stores) if (store.price != null) recordPrice(offer.modelKey, store.id, store.price);
     }
 
-    const response: OffersResponse = { offers, query: term, part, correctedQuery: corrected.changed ? term : undefined };
+    const response: OffersResponse = { offers, query: term, part, correctedQuery };
     if (offers.length) cacheSet(cacheKey, response, catalog.complete ? 20 * 60 * 1000 : 45 * 1000);
     return response;
   })().finally(() => offersInflight.delete(cacheKey));
@@ -305,9 +327,20 @@ export async function buildOffers(part: PartId, query?: string, _listings: Offer
   return job;
 }
 
-export async function buildFreeOffers(query: string): Promise<OffersResponse> {
+export async function buildFreeOffers(query: string, onEarly?: (response: OffersResponse) => void): Promise<OffersResponse> {
   const term = query.trim().slice(0, 120);
-  const all = await searchFreeStores(term);
+  const all = await searchFreeStores(
+    term,
+    onEarly &&
+      ((partial) => {
+        const early = freeOffersFrom(term, partial);
+        if (early.length >= MIN_RESULTS) onEarly({ offers: early, query: term, part: null, partial: true });
+      }),
+  );
+  return { offers: freeOffersFrom(term, all), query: term, part: null };
+}
+
+function freeOffersFrom(term: string, all: StoreHit[]): NewOffer[] {
   const exact = filterFree(term, all, MIN_RESULTS);
   const tokens = freeTokens(term);
   const chosen = new Set(exact);
@@ -350,8 +383,7 @@ export async function buildFreeOffers(query: string): Promise<OffersResponse> {
     ranked.push([hit]);
   }
 
-  const offers: NewOffer[] = ranked.map((items, index) =>
+  return ranked.map((items, index) =>
     makeOffer(`free-${index}-${slug(items[0].title).slice(0, 40)}`, displayTitle(items[0].title, 90), term, items),
   );
-  return { offers, query: term, part: null };
 }

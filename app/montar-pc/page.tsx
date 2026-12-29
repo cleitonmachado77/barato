@@ -1,6 +1,6 @@
 "use client";
 
-import { readApi } from "@/lib/readApi";
+import { fetchOffersStream, OffersError, readApi } from "@/lib/readApi";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BuildSummary } from "@/components/BuildSummary";
 import { Header } from "@/components/Header";
@@ -14,7 +14,7 @@ import { CITIES, fold, matchCities, resolveCity, toPlace } from "@/lib/cities";
 import { locateErrorMessage, locatePlace } from "@/lib/locate";
 import { PARTS } from "@/lib/parts";
 import { compatibility, listingCompatibility, listingSpecs } from "@/lib/specs";
-import type { BuildPick, City, Listing, NewOffer, OffersResponse, PartId, Place, SearchResponse, SortMode } from "@/lib/types";
+import type { BuildPick, City, Listing, NewOffer, PartId, Place, SearchResponse, SortMode } from "@/lib/types";
 
 const STORAGE = "pcpobre-build-v1";
 
@@ -190,21 +190,14 @@ export default function BuildPage() {
     setOffersLoading(true);
     const offersJob = (async () => {
       try {
-        const res = await fetch("/api/offers", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            part: part.id,
-            query: nextQuery,
-          }),
+        const response = await fetchOffersStream({ part: part.id, query: nextQuery }, (partial) => {
+          if (id === searchId.current) setOffers(partial.offers);
         });
-        const json = await readApi(res);
+        if (id === searchId.current) setOffers(response.offers || []);
+      } catch (err) {
         if (id !== searchId.current) return;
-        if (res.status === 429) setError(json.error || "Muitas buscas em pouco tempo.");
-        if (!res.ok) throw new Error(json.error || "Ofertas falharam");
-        setOffers((json as OffersResponse).offers || []);
-      } catch {
-        if (id === searchId.current) setOffers([]);
+        if (err instanceof OffersError && err.status === 429) setError(err.message);
+        setOffers([]);
       } finally {
         if (id === searchId.current) setOffersLoading(false);
       }
@@ -630,7 +623,7 @@ export default function BuildPage() {
                   {(loading || data || compatibleOffers.length > 0 || offersLoading) && (
                     <>
                       <p className="muted results-meta">
-                        {loading || offersLoading ? "Buscando..." : `${visibleListings.length} usadas · ${compatibleOffers.length} novas no mesmo quadro`}
+                        {loading || offersLoading ? (compatibleOffers.length ? "Carregando mais lojas..." : "Buscando...") : `${visibleListings.length} usadas · ${compatibleOffers.length} novas no mesmo quadro`}
                         {data && !data.sources.facebook.ok ? " · Marketplace falhou" : ""}
                         {data && !data.sources.olx.ok ? " · OLX falhou" : ""}
                       </p>

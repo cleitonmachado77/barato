@@ -1,6 +1,6 @@
 "use client";
 
-import { readApi } from "@/lib/readApi";
+import { fetchOffersStream, OffersError, readApi } from "@/lib/readApi";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -204,25 +204,27 @@ export function PartsSearch({
     setData(null);
     setError("");
     setCorrectedQuery("");
-    const fetchOffers = async (body: object) => {
-      const res = await fetch("/api/offers", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const json = await readApi(res);
-      if (res.status === 429 && !stale()) setError(json.error || "Muitas buscas em pouco tempo.");
-      if (!res.ok) throw new Error(json.error || "Ofertas falharam");
-      return json as OffersResponse;
+    const fetchOffers = async (body: object, free = false) => {
+      try {
+        return await fetchOffersStream(body, (partial) => {
+          if (stale()) return;
+          if (free) setResultPart(null);
+          setOffers(partial.offers);
+          setCorrectedQuery(partial.correctedQuery || "");
+        });
+      } catch (err) {
+        if (err instanceof OffersError && err.status === 429 && !stale()) setError(err.message);
+        return null;
+      }
     };
     // Lojas e anúncios usados são buscados ao mesmo tempo.
     const offersJob = (async () => {
       try {
-        let response: OffersResponse | null = await fetchOffers({ ...target, query: nextQuery }).catch(() => null);
+        let response: OffersResponse | null = await fetchOffers({ ...target, query: nextQuery });
         if (stale()) return;
         // Peça conhecida sem oferta no catálogo: tenta a busca livre.
         if (part && !response?.offers?.length) {
-          const fallback = await fetchOffers({ free: true, query: nextQuery }).catch(() => null);
+          const fallback = await fetchOffers({ free: true, query: nextQuery }, true);
           if (stale()) return;
           if (fallback?.offers?.length) {
             response = fallback;
@@ -500,7 +502,11 @@ export function PartsSearch({
               <>
                 <p className="muted results-meta">
                   {correctedQuery && correctedQuery !== active.query ? `Busca interpretada como "${correctedQuery}" · ` : ""}
-                  {loading || offersLoading ? "Buscando..." : `${visibleListings.length} usadas · ${offers.length} novas no mesmo quadro`}
+                  {loading || offersLoading
+                    ? offers.length
+                      ? "Carregando mais lojas..."
+                      : "Buscando..."
+                    : `${visibleListings.length} usadas · ${offers.length} novas no mesmo quadro`}
                   {data && !data.sources.facebook.ok ? " · Marketplace falhou" : ""}
                   {data && !data.sources.olx.ok ? " · OLX falhou" : ""}
                 </p>

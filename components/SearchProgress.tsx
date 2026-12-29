@@ -54,7 +54,7 @@ export function SearchProgress({
   return (
     <div className="search-progress" role="status" aria-live="polite">
       <div className="search-progress-title">Buscando preços…</div>
-      <p className="search-progress-sub">Os resultados aparecem de uma vez, quando todas as buscas terminarem.</p>
+      <p className="search-progress-sub">Os resultados aparecem assim que as primeiras lojas responderem.</p>
       <div className="search-progress-track" aria-hidden="true">
         <span className="search-progress-fill" style={{ width: `${Math.round(progress)}%` }} />
       </div>
