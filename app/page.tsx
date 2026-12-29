@@ -4,7 +4,6 @@ import { Header } from "@/components/Header";
 import { HeroCompare, HeroCompareFallback } from "@/components/HeroCompare";
 import { HomeDeals, HomeDealsFallback } from "@/components/HomeDeals";
 import { Icon } from "@/components/Icon";
-import { PartFigure } from "@/components/PartFigure";
 import { SiteFooter } from "@/components/SiteFooter";
 import { PART_PAGES } from "@/lib/partPages";
 import { PARTS } from "@/lib/parts";
@@ -143,9 +142,12 @@ export default function HomePage() {
               const part = PARTS.find((item) => item.id === page.id);
               return (
                 <Link key={page.slug} href={`/pecas/${page.slug}`} className="dept-card">
-                  <PartFigure part={page.id} alt="" size={56} />
-                  <b>{part?.name}</b>
-                  <small>Comparar preços</small>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img className="dept-photo" src={`/categories/${page.id}.webp`} alt="" width={480} height={360} loading="lazy" />
+                  <span className="dept-text">
+                    <b>{part?.name}</b>
+                    <small>Comparar preços</small>
+                  </span>
                 </Link>
               );
             })}
