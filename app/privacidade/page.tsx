@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Header } from "@/components/Header";
 import { SiteFooter } from "@/components/SiteFooter";
+import { shareMetadata } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Privacidade",
@@ -9,16 +10,7 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "/privacidade",
   },
-  openGraph: {
-    title: "Privacidade | BaratoHoje",
-    description: "Como o BaratoHoje usa cookies, Analytics e anúncios do Google AdSense.",
-    url: "/privacidade",
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "Privacidade | BaratoHoje",
-    description: "Como o BaratoHoje usa cookies, Analytics e anúncios do Google AdSense.",
-  },
+  ...shareMetadata("Privacidade | BaratoHoje", "Como o BaratoHoje usa cookies, Analytics e anúncios do Google AdSense.", "/privacidade"),
 };
 
 export default function PrivacyPage() {

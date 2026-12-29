@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { GoogleAnalytics } from "@next/third-parties/google";
 import { Inter, Oswald } from "next/font/google";
 import { ADSENSE_CLIENT } from "@/lib/ads";
-import { HOME_DESCRIPTION, HOME_TITLE, SITE_NAME, SITE_URL } from "@/lib/site";
+import { HOME_DESCRIPTION, HOME_TITLE, SITE_NAME, SITE_URL, shareMetadata } from "@/lib/site";
 import "./globals.css";
 
 const gaId = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID || "G-LVC9RWYS9G";
@@ -37,19 +37,7 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "/",
   },
-  openGraph: {
-    type: "website",
-    locale: "pt_BR",
-    url: "/",
-    siteName: SITE_NAME,
-    title: HOME_TITLE,
-    description: HOME_DESCRIPTION,
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: HOME_TITLE,
-    description: HOME_DESCRIPTION,
-  },
+  ...shareMetadata(HOME_TITLE, HOME_DESCRIPTION, "/"),
   robots: {
     index: true,
     follow: true,

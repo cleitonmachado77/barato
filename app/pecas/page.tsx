@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { Header } from "@/components/Header";
 import { PartsSearch } from "@/components/PartsSearch";
 import { SiteFooter } from "@/components/SiteFooter";
-import { PECAS_DESCRIPTION, PECAS_TITLE, SITE_NAME } from "@/lib/site";
+import { PECAS_DESCRIPTION, PECAS_TITLE, SITE_NAME, shareMetadata } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: PECAS_TITLE,
@@ -11,19 +11,7 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "/pecas",
   },
-  openGraph: {
-    title: `${PECAS_TITLE} | ${SITE_NAME}`,
-    description: PECAS_DESCRIPTION,
-    url: "/pecas",
-    siteName: SITE_NAME,
-    locale: "pt_BR",
-    type: "website",
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: `${PECAS_TITLE} | ${SITE_NAME}`,
-    description: PECAS_DESCRIPTION,
-  },
+  ...shareMetadata(`${PECAS_TITLE} | ${SITE_NAME}`, PECAS_DESCRIPTION, "/pecas"),
 };
 
 export default function PartsPage() {

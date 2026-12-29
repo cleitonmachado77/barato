@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Header } from "@/components/Header";
 import { SiteFooter } from "@/components/SiteFooter";
+import { shareMetadata } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Contato",
@@ -9,16 +10,7 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "/contato",
   },
-  openGraph: {
-    title: "Contato | BaratoHoje",
-    description: "Saiba com quem falar sobre anúncios e compras encontradas no BaratoHoje.",
-    url: "/contato",
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "Contato | BaratoHoje",
-    description: "Saiba com quem falar sobre anúncios e compras encontradas no BaratoHoje.",
-  },
+  ...shareMetadata("Contato | BaratoHoje", "Saiba com quem falar sobre anúncios e compras encontradas no BaratoHoje.", "/contato"),
 };
 
 export default function ContactPage() {

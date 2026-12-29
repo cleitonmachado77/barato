@@ -1,22 +1,13 @@
 import type { Metadata } from "next";
-import { SITE_NAME } from "@/lib/site";
+import { BUILD_DESCRIPTION, BUILD_TITLE, SITE_NAME, shareMetadata } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Monte seu PC com peças usadas",
-  description:
-    "Monte o PC peça por peça com anúncios do Marketplace e da OLX na sua cidade. Compare com o preço das lojas.",
+  title: BUILD_TITLE,
+  description: BUILD_DESCRIPTION,
   alternates: {
     canonical: "/montar-pc",
   },
-  openGraph: {
-    title: `Monte seu PC com peças usadas | ${SITE_NAME}`,
-    description:
-      "Monte o PC peça por peça com anúncios do Marketplace e da OLX na sua cidade. Compare com o preço das lojas.",
-    url: "/montar-pc",
-    siteName: SITE_NAME,
-    locale: "pt_BR",
-    type: "website",
-  },
+  ...shareMetadata(`${BUILD_TITLE} | ${SITE_NAME}`, BUILD_DESCRIPTION, "/montar-pc"),
 };
 
 export default function BuildLayout({ children }: { children: React.ReactNode }) {

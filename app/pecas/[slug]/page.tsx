@@ -6,7 +6,7 @@ import { PartGuide } from "@/components/PartGuide";
 import { PartsSearch } from "@/components/PartsSearch";
 import { SiteFooter } from "@/components/SiteFooter";
 import { PART_PAGES, partFromSlug } from "@/lib/partPages";
-import { SITE_NAME } from "@/lib/site";
+import { SITE_NAME, shareMetadata } from "@/lib/site";
 
 type Props = {
   params: Promise<{ slug: string }>;
@@ -27,19 +27,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     alternates: {
       canonical: `/pecas/${page.slug}`,
     },
-    openGraph: {
-      title: `${page.title} | ${SITE_NAME}`,
-      description: page.description,
-      url: `/pecas/${page.slug}`,
-      siteName: SITE_NAME,
-      locale: "pt_BR",
-      type: "website",
-    },
-    twitter: {
-      card: "summary_large_image",
-      title: `${page.title} | ${SITE_NAME}`,
-      description: page.description,
-    },
+    ...shareMetadata(`${page.title} | ${SITE_NAME}`, page.description, `/pecas/${page.slug}`),
   };
 }
 
