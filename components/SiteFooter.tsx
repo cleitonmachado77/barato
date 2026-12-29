@@ -24,7 +24,7 @@ export function SiteFooter() {
         </div>
         <div>
           <h2>Atalhos</h2>
-          <Link href="/montar-pc">Monte seu PC</Link>
+          <Link href="/montar-pc">Montar meu PC</Link>
           <Link href="/pecas">Comparar preços</Link>
           <Link href="/#ofertas">Ofertas</Link>
           <Link href="/contato">Contato</Link>

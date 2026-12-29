@@ -83,7 +83,8 @@ export async function HeroCompare() {
           <b>{compare.title}</b>
           {fresh !== used ? (
             <span>
-              {fresh > used ? "Usada" : "Nova"} sai {money(Math.abs(fresh - used))} mais barata
+              {fresh > used ? "Usada" : "Nova"} sai {money(Math.abs(fresh - used))} (
+              {Math.round((Math.abs(fresh - used) / Math.max(fresh, used)) * 100)}%) mais barata
             </span>
           ) : null}
         </div>
@@ -104,7 +105,7 @@ export async function HeroCompare() {
                 >
                   <span className="price-row-source">
                     <Logo id={row.id} />
-                    <span>{row.name}</span>
+                    <span>{row.city ? `${row.name} · ${row.city}` : row.name}</span>
                   </span>
                   <b>{money(row.price)}</b>
                 </a>
@@ -113,8 +114,9 @@ export async function HeroCompare() {
         </div>
       ))}
       <p className="hero-compare-foot">
-        Preços consultados em {checkedAtLabel(compare.checkedAt)} ({compare.place}), sem frete.{" "}
-        <Link href={`/pecas?q=${encodeURIComponent(compare.query)}`}>Comparar na minha cidade</Link>
+        Preços consultados em {checkedAtLabel(compare.checkedAt)}, sem frete. Mesmo modelo, mas a marca e a
+        conservação podem variar.{" "}
+        <Link href={`/pecas?q=${encodeURIComponent(compare.query)}`}>Ver {compare.query} na minha cidade</Link>
       </p>
     </div>
   );

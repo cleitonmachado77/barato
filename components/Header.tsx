@@ -94,8 +94,8 @@ export function Header() {
             <Link href="/montar-pc" className={`header-cart ${buildActive ? "is-on" : ""}`}>
               <Icon name="pc" />
               <span>
-                <b>Monte seu PC</b>
-                <small>veja o total</small>
+                <b>Montar meu PC</b>
+                <small>e ver o total</small>
               </span>
             </Link>
           </nav>

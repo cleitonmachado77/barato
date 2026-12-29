@@ -14,13 +14,13 @@ export interface CompareRow {
   price: number;
   url: string;
   affiliate: boolean;
+  city?: string;
 }
 
 export interface HomeCompare {
   title: string;
   query: string;
   image: string | null;
-  place: string;
   checkedAt: number;
   rows: CompareRow[];
 }
@@ -28,6 +28,8 @@ export interface HomeCompare {
 const QUERY = "RTX 4060";
 const MODEL = "gpu:rtx-4060";
 const NOISE = /\b(kit|combo|computador|notebook|troco|caixa vazia)\b/;
+
+const SEALED = /\blacrad[oa]\b/;
 
 function isModel(title: string) {
   return !NOISE.test(fold(title)) && modelOf("gpu", title)?.key === MODEL;
@@ -48,7 +50,7 @@ async function fetchCompare(): Promise<HomeCompare> {
   const fresh = stores[0].price!;
   // Ignora anúncios com preço fora da realidade para o modelo.
   const sane = listings.listings.filter(
-    (item) => item.price != null && item.price >= fresh * 0.45 && item.price <= fresh * 1.3 && isModel(item.title),
+    (item) => item.price != null && item.price >= fresh * 0.45 && item.price <= fresh * 1.3 && isModel(item.title) && !SEALED.test(fold(item.title)),
   );
   const used = (["facebook", "olx"] as const).flatMap((source) => {
     const listing = cheapestBySource(sane, source);
@@ -64,6 +66,7 @@ async function fetchCompare(): Promise<HomeCompare> {
       price: listing.price!,
       url: listing.url,
       affiliate: false,
+      city: [listing.city, listing.state].filter(Boolean).join(", ") || undefined,
     })),
     ...stores.slice(0, 3).map((store) => ({
       id: store.id,
@@ -79,13 +82,15 @@ async function fetchCompare(): Promise<HomeCompare> {
     image: "/hero/gpu.jpg",
     rows,
     query: QUERY,
-    place: place.label,
     checkedAt: Date.now(),
   };
 }
 
+const REFRESH_S = 4 * 60 * 60;
+const MAX_AGE_MS = 8 * 60 * 60 * 1000;
+
 // Compartilhado entre instâncias para não gastar créditos de busca a cada visita.
-const cachedCompare = unstable_cache(fetchCompare, ["home-compare-v2"], { revalidate: 12 * 60 * 60 });
+const cachedCompare = unstable_cache(fetchCompare, ["home-compare-v3"], { revalidate: REFRESH_S });
 
 let inflight: Promise<HomeCompare | null> | null = null;
 let failedAt = 0;
@@ -94,6 +99,7 @@ export function loadHomeCompare(): Promise<HomeCompare | null> {
   if (Date.now() - failedAt < 10 * 60 * 1000) return Promise.resolve(null);
   if (inflight) return inflight;
   inflight = cachedCompare()
+    .then((compare) => (Date.now() - compare.checkedAt > MAX_AGE_MS ? null : compare))
     .catch((error) => {
       console.error("[home-compare]", error);
       failedAt = Date.now();

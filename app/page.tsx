@@ -164,13 +164,13 @@ export default function HomePage() {
         <section className="wrap home-block">
           <div className="home-info">
             <article className="home-info-card">
-              <h2>Monte com peças compatíveis</h2>
+              <h2>Confira a compatibilidade das peças</h2>
               <p>
-                No montador, você escolhe uma peça por vez e acompanha o total. Se houver conflito entre as
-                peças, o aviso aparece antes de você comprar.
+                Você escolhe uma peça por vez e acompanha o total. O montador avisa sobre os conflitos que
+                encontrar. Antes de comprar, confirme o modelo com o vendedor.
               </p>
               <Link className="btn btn-yellow" href="/montar-pc">
-                Calcular o preço do meu PC
+                Montar meu PC e ver o total
               </Link>
             </article>
             <article className="home-info-card">
