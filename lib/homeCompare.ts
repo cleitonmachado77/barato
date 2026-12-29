@@ -1,9 +1,11 @@
 import { unstable_cache } from "next/cache";
+import { modelOf } from "./catalog";
 import { CITIES, toPlace } from "./cities";
+import { fold } from "./fold";
 import { buildOffers } from "./offers";
 import { searchParts } from "./search";
 import type { StoreId } from "./types";
-import { cheapestBySource, unifyResults } from "./unifyResults";
+import { cheapestBySource } from "./unifyResults";
 
 export interface CompareRow {
   id: StoreId | "facebook" | "olx";
@@ -23,56 +25,67 @@ export interface HomeCompare {
   rows: CompareRow[];
 }
 
-const QUERY = "Ryzen 5 5600";
+const QUERY = "RTX 4060";
+const MODEL = "gpu:rtx-4060";
+const NOISE = /\b(kit|combo|computador|notebook|troco|caixa vazia)\b/;
+
+function isModel(title: string) {
+  return !NOISE.test(fold(title)) && modelOf("gpu", title)?.key === MODEL;
+}
 
 async function fetchCompare(): Promise<HomeCompare> {
   const place = toPlace(CITIES[0]);
   const [listings, offers] = await Promise.all([
-    searchParts({ part: "cpu", place, radiusKm: 40, query: QUERY, sources: ["facebook", "olx"] }),
-    buildOffers("cpu", QUERY),
+    searchParts({ part: "gpu", place, radiusKm: 40, query: QUERY, sources: ["facebook", "olx"] }),
+    buildOffers("gpu", QUERY),
   ]);
 
-  const candidates = unifyResults("cpu", listings.listings, offers.offers).flatMap((card) => {
-    const stores = (card.offer?.stores || [])
-      .filter((store) => store.price != null && store.price > 0)
-      .sort((a, b) => a.price! - b.price!);
-    if (!stores.length) return [];
-    const fresh = stores[0].price!;
-    // Ignora anúncios com preço fora da realidade para o modelo.
-    const sane = card.listings.filter((item) => item.price != null && item.price >= fresh * 0.45 && item.price <= fresh * 1.3);
-    const used = (["facebook", "olx"] as const).flatMap((source) => {
-      const listing = cheapestBySource(sane, source);
-      return listing ? [{ source, listing }] : [];
-    });
-    if (!used.length) return [];
-    const rows: CompareRow[] = [
-      ...used.map(({ source, listing }) => ({
-        id: source,
-        name: source === "facebook" ? "Marketplace" : "OLX",
-        used: true,
-        price: listing.price!,
-        url: listing.url,
-        affiliate: false,
-      })),
-      ...stores.slice(0, 3).map((store) => ({
-        id: store.id,
-        name: store.name,
-        used: false,
-        price: store.price!,
-        url: store.url,
-        affiliate: store.affiliate,
-      })),
-    ];
-    return [{ title: card.title, image: card.offer?.image || card.image, rows }];
+  const offer = offers.offers.find((item) => item.modelKey === MODEL);
+  const stores = (offer?.stores || [])
+    .filter((store) => store.price != null && store.price > 0 && isModel(store.title || offer!.title))
+    .sort((a, b) => a.price! - b.price!);
+  if (!offer || !stores.length) throw new Error("Sem ofertas para a comparação");
+  const fresh = stores[0].price!;
+  // Ignora anúncios com preço fora da realidade para o modelo.
+  const sane = listings.listings.filter(
+    (item) => item.price != null && item.price >= fresh * 0.45 && item.price <= fresh * 1.3 && isModel(item.title),
+  );
+  const used = (["facebook", "olx"] as const).flatMap((source) => {
+    const listing = cheapestBySource(sane, source);
+    return listing ? [{ source, listing }] : [];
   });
+  if (!used.length) throw new Error("Sem anúncios usados para a comparação");
 
-  const best = candidates.sort((a, b) => b.rows.length - a.rows.length)[0];
-  if (!best) throw new Error("Sem comparação disponível");
-  return { ...best, query: QUERY, place: place.label, checkedAt: Date.now() };
+  const rows: CompareRow[] = [
+    ...used.map(({ source, listing }) => ({
+      id: source,
+      name: source === "facebook" ? "Marketplace" : "OLX",
+      used: true,
+      price: listing.price!,
+      url: listing.url,
+      affiliate: false,
+    })),
+    ...stores.slice(0, 3).map((store) => ({
+      id: store.id,
+      name: store.name,
+      used: false,
+      price: store.price!,
+      url: store.url,
+      affiliate: store.affiliate,
+    })),
+  ];
+  return {
+    title: "GeForce RTX 4060",
+    image: "/hero/gpu.jpg",
+    rows,
+    query: QUERY,
+    place: place.label,
+    checkedAt: Date.now(),
+  };
 }
 
 // Compartilhado entre instâncias para não gastar créditos de busca a cada visita.
-const cachedCompare = unstable_cache(fetchCompare, ["home-compare-v1"], { revalidate: 12 * 60 * 60 });
+const cachedCompare = unstable_cache(fetchCompare, ["home-compare-v2"], { revalidate: 12 * 60 * 60 });
 
 let inflight: Promise<HomeCompare | null> | null = null;
 let failedAt = 0;

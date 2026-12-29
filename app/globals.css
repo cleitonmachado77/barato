@@ -338,6 +338,31 @@ img { max-width: 100%; display: block; }
 }
 .hero-compare-head b { display: block; color: var(--white); line-height: 1.3; }
 .hero-compare-head span { display: block; margin-top: 4px; color: var(--ok); font-size: .84rem; font-weight: 700; }
+.hero-compare-product {
+  display: grid;
+  gap: 10px;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: #161618;
+  padding-bottom: 12px;
+}
+.hero-compare-product img { width: 100%; height: auto; max-height: 180px; object-fit: cover; }
+.hero-compare-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 0 12px;
+}
+.hero-compare-title b {
+  color: var(--white);
+  font-family: var(--font-display), sans-serif;
+  font-size: 1.25rem;
+  text-transform: uppercase;
+  letter-spacing: .02em;
+}
+.hero-compare-title span { color: var(--ok); font-size: .86rem; font-weight: 700; }
 .hero-compare-group { display: grid; gap: 6px; }
 .hero-compare-group small {
   color: var(--muted);
