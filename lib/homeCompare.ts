@@ -20,7 +20,6 @@ export interface CompareRow {
 export interface HomeCompare {
   title: string;
   query: string;
-  image: string | null;
   checkedAt: number;
   rows: CompareRow[];
 }
@@ -79,7 +78,6 @@ async function fetchCompare(): Promise<HomeCompare> {
   ];
   return {
     title: "GeForce RTX 4060",
-    image: "/hero/gpu.jpg",
     rows,
     query: QUERY,
     checkedAt: Date.now(),

@@ -340,20 +340,22 @@ img { max-width: 100%; display: block; }
 .hero-compare-head span { display: block; margin-top: 4px; color: var(--ok); font-size: .84rem; font-weight: 700; }
 .hero-compare-product {
   display: grid;
-  gap: 10px;
+  grid-template-columns: minmax(0, 190px) minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
   overflow: hidden;
   border-radius: var(--radius);
-  background: #161618;
-  padding-bottom: 12px;
+  background: radial-gradient(circle at 22% 50%, rgba(118, 185, 0, .35), transparent 55%), #161618;
+  padding: 12px;
 }
-.hero-compare-product img { width: 100%; height: auto; max-height: 180px; object-fit: cover; }
+.hero-compare-product img {
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, .6));
+}
 .hero-compare-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 12px;
-  padding: 0 12px;
+  display: grid;
+  gap: 6px;
 }
 .hero-compare-title b {
   color: var(--white);
@@ -1632,6 +1634,7 @@ img { max-width: 100%; display: block; }
   .dept-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dept-card b { font-size: .84rem; }
   .home-info { grid-template-columns: 1fr; }
+  .hero-compare-product { grid-template-columns: 130px minmax(0, 1fr); gap: 10px; }
   .hero-actions .btn { flex: 1 1 100%; }
   .time-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .time-item:last-child { grid-column: 1 / -1; }

@@ -78,7 +78,7 @@ export async function HeroCompare() {
       <span className="hero-compare-label">Exemplo real de comparação</span>
       <div className="hero-compare-product">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={compare.image || "/hero/gpu.jpg"} alt={compare.title} width={840} height={340} />
+        <img src="/hero/rtx-4060.webp" alt={compare.title} width={623} height={640} />
         <div className="hero-compare-title">
           <b>{compare.title}</b>
           {fresh !== used ? (
