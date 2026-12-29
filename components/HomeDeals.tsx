@@ -46,6 +46,9 @@ export async function HomeDeals() {
             <b>{deal.title}</b>
             <span className="deal-price">{deal.priceLabel}</span>
             {deal.oldPriceLabel && deal.discountPct >= 5 ? <s>{deal.oldPriceLabel}</s> : null}
+            {deal.store === "kabum" && deal.discountPct >= 5 ? (
+              <small>Oferta válida enquanto durarem os estoques.</small>
+            ) : null}
           </a>
         ))}
       </div>

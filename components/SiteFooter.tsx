@@ -32,6 +32,7 @@ export function SiteFooter() {
         <div>
           <h2>Atendimento</h2>
           <p>Anúncios de terceiros: confira a procedência antes de comprar.</p>
+          <p>Como participante do Programa de Associados da Amazon, sou remunerado pelas compras qualificadas efetuadas.</p>
         </div>
       </div>
     </footer>
